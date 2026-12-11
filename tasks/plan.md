@@ -4,7 +4,7 @@
 
 The PO reports that when Shikiru addresses issues in an open pull request and the task returns to waiting for its merge, a new review message for the same pull request appears and the older one stays with its buttons. The fix is scoped to the pull request URL, the identity the PO means by "the same PR", and the older review is replaced as E7 replaces a message: it is deleted, and only a refused deletion leaves it edited to the line that says it was replaced.
 
-What Shikiru does, from its own source (`shikiru` 0.11.0, `engine/integration.py`, `domain/events.py`): `pr_opened` is appended each time an integration opens or edits a pull request, with the same URL when the pull request is still open. An open pull request is ended for restart only by a `pr_closed` or `integration_conflict` escalation; the next integration then runs `merge()` again, which edits the same open PR and appends `pr_opened` again. A feedback round (`feedback_prepared`, `feedback_published`) does not append `pr_opened`. The Operator's local event store (`.shikiru/state.db`, 11 pull requests) holds no restart and no second announcement, so the PO's case is not reproduced from data here. The second announcement with the same URL is what the source establishes; the PO's exact sequence is not verified.
+Read-only Shikiru history for T-216 confirms the reported re-announcement. Event 5887 opened `https://github.com/ferrum-code-dev/shikiru/pull/16` at 19:41:48Z; the history later records feedback starting, two `integration_blocked` escalations and retries, then event 5981 as `integration_conflict` (E-71), event 5982 as its retry resolution, and event 6007 opening the same URL again at 21:26:24Z. The second `pr_opened` follows the conflict retry; the prior feedback start is in the history, but the history does not attribute the re-announcement to feedback itself. Shikiru's task interface uses numeric event IDs (5887 and 6007); S-413 and S-421 use the Operator's signal-number format (`S41` in the design), so they are Operator journal rows. The configured Shikiri-yaku `stats` interface exposes aggregate figures only, so it does not provide a direct row-to-event mapping for those two numbers.
 
 ### T-203. Delete the older review message of a pull request (normal)
 
@@ -12,6 +12,7 @@ A `pr_opened` event closes the open review signals of the same project and URL, 
 
 Acceptance criteria:
 * A `pr_opened` of a pull request closes its older open review and deletes its message; one live review message remains for that URL.
+* The observed T-216 sequence (`pr_opened`, `integration_conflict`, retry, later same-URL `pr_opened`) closes and replaces the older review.
 * A deletion the platform refuses edits the older message to "Replaced by a newer message" without buttons.
 * A different pull request of the same task, the same URL in another project, and an ordinary slot of another signal are not replaced.
 * A copy sent before this change, with no slot, is replaced by the next announcement; two such duplicates are both replaced.

@@ -50,6 +50,9 @@ NOW: Final = datetime(2026, 10, 29, 9, 0, tzinfo=UTC)
 OWNER: Final = Place("telegram", "1001")
 PRODUCT: Final = "Shop"
 URL: Final = "https://github.com/acme/api/pull/7"
+T216_PROJECT: Final = "shikiru"
+T216: Final = "T-216"
+T216_URL: Final = "https://github.com/ferrum-code-dev/shikiru/pull/16"
 
 
 class _Clock:
@@ -75,6 +78,9 @@ class _Client:
 
     async def get_task(self, task_id: str) -> None:
         raise ShikiruLinkDownError(task_id)
+
+    async def get_escalation(self, escalation_id: str) -> None:
+        del escalation_id
 
 
 class _Reporter:
@@ -122,6 +128,12 @@ def _pull(event_id: int, task_id: str, url: str) -> ShikiruEvent:
     )
 
 
+def _event(event_id: int, kind: str, task_id: str, **data: Any) -> ShikiruEvent:
+    return ShikiruEvent(
+        id=event_id, ts=NOW, task_id=task_id, kind=kind, message=f"{kind} message", data=data
+    )
+
+
 def _deliver(database: Database, messages: MessageStore, number: int, ref: str) -> None:
     """Confirm a signal's pending copies, as the sender does once the platform accepts them."""
     rows = database.connection.execute(
@@ -149,20 +161,24 @@ def _live_refs(database: Database) -> set[str]:
 class _Flow:
     """The review path of one project, as the composition wires it."""
 
-    def __init__(self, database: Database, client: _Client) -> None:
+    def __init__(self, database: Database, client: _Client, *, project: str = PROJECT) -> None:
         self.database = database
         self.client = client
+        self.project = project
         self.signals = SignalStore(database)
         self.messages = MessageStore(database, _Reporter())
+        self.journal = JournalEvents(
+            database, CursorStore(database, self.signals), OpStore(database)
+        )
         self.source = EventSource(
-            PROJECT,
+            self.project,
             cast("ShikiruClient", client),
-            JournalEvents(database, CursorStore(database, self.signals), OpStore(database)),
+            self.journal,
             _Clock(),
             1,
         )
         self.handler = ReviewHandler(
-            {PROJECT: cast("ShikiruClient", client)},
+            {self.project: cast("ShikiruClient", client)},
             self.signals,
             JournalOutbox(database, self.messages),
             _Clock(),
@@ -173,6 +189,9 @@ class _Flow:
 
     def poll(self) -> None:
         asyncio.run(self.source.poll())
+
+    def advance_past_filtered_events(self, event_id: int) -> None:
+        self.journal.record_batch(self.project, [], event_id, None, NOW)
 
     def send_review(self, signal_id: str, ref: str) -> int:
         """Handle the review signal as the Router does, then confirm its accepted copy."""
@@ -186,7 +205,7 @@ class _Flow:
         """Shikiru announces a pull request; the review it raises is sent as `ref`."""
         self.client.events.append(_pull(event_id, task_id, url))
         self.poll()
-        return self.send_review(f"{PROJECT}:pr_review:{event_id}", ref)
+        return self.send_review(f"{self.project}:pr_review:{event_id}", ref)
 
     def replacer(self, deleter: Any) -> CopyReplacer:
         return CopyReplacer(
@@ -235,6 +254,58 @@ def test_an_announcement_of_the_same_pull_request_deletes_the_older_copy(
     assert old_signal is not None
     assert old_signal.state is SignalState.CLOSED
     new_signal = SignalStore(database).get(newer)
+    assert new_signal is not None
+    assert new_signal.state is SignalState.NEW
+
+
+def test_t216_conflict_retry_reannounces_the_same_pr_and_replaces_its_review_copy(
+    database: Database,
+) -> None:
+    """The observed conflict retry is followed by a second announcement of PR #16."""
+    client = _Client()
+    client.events = [_pull(5887, T216, T216_URL)]
+    flow = _Flow(database, client, project=T216_PROJECT)
+    flow.poll()
+    older = flow.send_review(f"{T216_PROJECT}:pr_review:5887", "m-5887")
+
+    flow.advance_past_filtered_events(5980)
+    client.events.extend(
+        [
+            _event(
+                5981,
+                "escalation",
+                T216,
+                escalation_id="E-71",
+                reason="integration_conflict",
+            ),
+            _event(
+                5982,
+                "escalation_resolved",
+                T216,
+                escalation_id="E-71",
+                resolution="retry",
+            ),
+        ]
+    )
+    flow.poll()
+    old_signal = flow.signals.get(older)
+    assert old_signal is not None
+    assert old_signal.state is SignalState.NEW
+
+    flow.advance_past_filtered_events(6006)
+    client.events.append(_pull(6007, T216, T216_URL))
+    flow.poll()
+    newer = flow.send_review(f"{T216_PROJECT}:pr_review:6007", "m-6007")
+    deleter = _Deleter()
+
+    _tick_twice(flow.replacer(deleter))
+
+    assert deleter.deleted == ["m-5887"]
+    assert _live_refs(database) == {"m-6007"}
+    old_signal = flow.signals.get(older)
+    assert old_signal is not None
+    assert old_signal.state is SignalState.CLOSED
+    new_signal = flow.signals.get(newer)
     assert new_signal is not None
     assert new_signal.state is SignalState.NEW
 
