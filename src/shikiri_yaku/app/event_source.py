@@ -60,16 +60,18 @@ class _PullRequestData(BaseModel):
 
 
 class _OpenPulls:
+    """The pull requests still waiting, one announcement per URL, the newest kept."""
+
     def __init__(self) -> None:
-        self._opened: list[ShikiruEvent] = []
+        self._opened: dict[str, ShikiruEvent] = {}
 
     def apply(self, event: ShikiruEvent) -> None:
         match event.kind:
             case EventKinds.PR_OPENED:
-                # keep: a task's newer pull request replaces its older one, as the live path does
-                if event.task_id is not None:
-                    self._close(event.task_id)
-                self._opened.append(event)
+                # keep: an announcement of the same URL replaces the earlier one, as live does
+                url = _event_data(event, _PullRequestData).url
+                self._opened.pop(url, None)
+                self._opened[url] = event
             case EventKinds.TASK_DONE | EventKinds.PR_WITHDRAWN | EventKinds.TASK_CANCELLED:
                 self._close(event.task_id)
             case EventKinds.ESCALATION:
@@ -79,10 +81,12 @@ class _OpenPulls:
                 pass
 
     def still_open(self) -> list[ShikiruEvent]:
-        return self._opened
+        return list(self._opened.values())
 
     def _close(self, task_id: str | None) -> None:
-        self._opened = [event for event in self._opened if event.task_id != task_id]
+        self._opened = {
+            url: event for url, event in self._opened.items() if event.task_id != task_id
+        }
 
 
 class EventSource:
@@ -225,17 +229,15 @@ class EventSource:
         return Closing(self._project, kind=Kind.PR_REVIEW, task_id=event.task_id, final_line=line)
 
     def _review_changes(self, event: ShikiruEvent) -> list[Change]:
-        """Return a pull request's review signal, closing the older reviews of its task first.
+        """Return a pull request's review signal, closing the older reviews of the same URL first.
 
-        The closing keeps the new signal's own id open, so a replayed event changes nothing.
-        Without a task id the closing would match the reviews of every task, so none is closed.
+        Shikiru announces a pull request again under its own URL when its integration restarts, so
+        the URL names the pull request. Another pull request is left open. The closing keeps the
+        new signal's own id open, so a replayed event changes nothing.
         """
+        url = _event_data(event, _PullRequestData).url
         review = self._review(event)
-        if event.task_id is None:
-            return [review]
-        replaced = Closing(
-            self._project, kind=Kind.PR_REVIEW, task_id=event.task_id, except_id=review.id
-        )
+        replaced = Closing(self._project, kind=Kind.PR_REVIEW, pull_url=url, except_id=review.id)
         return [replaced, review]
 
     def _review(self, event: ShikiruEvent) -> Signal:

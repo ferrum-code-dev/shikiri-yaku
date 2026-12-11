@@ -2,7 +2,7 @@
 
 ## Planned work: Replace a pull request's older message (T-203)
 
-- [x] T-203. Delete the older review message of a task: a newer pull request of the task closes it and deletes its copy.
+- [x] T-203. Delete the older review message of a pull request: a new announcement of the same URL closes it and deletes its copy; an interrupted deletion is tried again.
 
 ## Planned work: Keep a stopped macOS service stopped (T-202)
 

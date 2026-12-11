@@ -1,8 +1,10 @@
-"""A task's newer pull request replaces its older review message: the old copy is deleted.
+"""A pull request announced again replaces its older review message: the old copy is deleted.
 
-The event source closes the older review, the review handler sends the newer message in the task's
-slot, and the replacer deletes the older copy. Another task's review is left alone. A deletion the
-platform refuses leaves the old copy edited to the line that says it was replaced.
+The event source closes the older review of the same URL, the review handler sends the newer
+message, and the replacer deletes the older copy. Another pull request, another project and copies
+sent before review copies had slots are handled the same way. A deletion the platform refuses
+leaves the old copy edited to the line that says it was replaced, and a deletion cut short by a
+restart is tried again.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from shikiri_yaku.app.copy_replacer import CopyReplacer
 from shikiri_yaku.app.event_source import EventSource
 from shikiri_yaku.domain.outbound import REPLACED_LINE, Purpose
 from shikiri_yaku.domain.place import Place
+from shikiri_yaku.domain.signal import PullRequest
 from shikiri_yaku.extensions.review.handler import ReviewHandler
 from shikiri_yaku.journal import (
     CursorStore,
@@ -28,12 +31,13 @@ from shikiri_yaku.journal import (
     JournalOutbox,
     JournalReplacements,
     MessageStore,
+    NewSignal,
     OpStore,
     SignalState,
     SignalStore,
 )
 from shikiri_yaku.journal.replies import JournalReplies
-from shikiri_yaku.ports import ChannelRefusedError, ShikiruEvent, ShikiruLinkDownError
+from shikiri_yaku.ports import ChannelRefusedError, Message, ShikiruEvent, ShikiruLinkDownError
 from tests.support.places import FixedPlaces
 
 if TYPE_CHECKING:
@@ -45,6 +49,7 @@ PROJECT: Final = "api"
 NOW: Final = datetime(2026, 10, 29, 9, 0, tzinfo=UTC)
 OWNER: Final = Place("telegram", "1001")
 PRODUCT: Final = "Shop"
+URL: Final = "https://github.com/acme/api/pull/7"
 
 
 class _Clock:
@@ -89,6 +94,16 @@ class _Deleter:
             raise ChannelRefusedError(message)
 
 
+class _CrashError(Exception):
+    """Stands for the process dying in the middle of a deletion."""
+
+
+class _DiesBeforeTheCall:
+    async def delete(self, message_ref: str) -> None:
+        del message_ref
+        raise _CrashError
+
+
 @pytest.fixture
 def database() -> Generator[Database]:
     memory = Database.open(":memory:")
@@ -123,12 +138,12 @@ def _number(database: Database, signal_id: str) -> int:
     return stored.number
 
 
-def _live_refs(database: Database) -> list[str]:
+def _live_refs(database: Database) -> set[str]:
     rows = database.connection.execute(
-        "SELECT platform_message_id FROM messages WHERE purpose = ? AND delivery = ? ORDER BY id",
+        "SELECT platform_message_id FROM messages WHERE purpose = ? AND delivery = ?",
         (Purpose.NOTICE, Delivery.SENT),
     ).fetchall()
-    return [row["platform_message_id"] for row in rows]
+    return {row["platform_message_id"] for row in rows}
 
 
 class _Flow:
@@ -167,7 +182,13 @@ class _Flow:
         _deliver(self.database, self.messages, stored.number, ref)
         return stored.number
 
-    def replacer(self, deleter: _Deleter) -> CopyReplacer:
+    def announce(self, event_id: int, task_id: str, url: str, ref: str) -> int:
+        """Shikiru announces a pull request; the review it raises is sent as `ref`."""
+        self.client.events.append(_pull(event_id, task_id, url))
+        self.poll()
+        return self.send_review(f"{PROJECT}:pr_review:{event_id}", ref)
+
+    def replacer(self, deleter: Any) -> CopyReplacer:
         return CopyReplacer(
             JournalReplacements(self.database, self.messages, max_text=MESSAGE_TEXT_LIMIT),
             deleter,
@@ -186,7 +207,7 @@ class _Flow:
 @pytest.fixture
 def flow(database: Database) -> _Flow:
     client = _Client()
-    client.events = [_pull(1, "T1", "u1"), _pull(2, "T2", "u2")]
+    client.events = [_pull(1, "T1", URL), _pull(2, "T2", "https://github.com/acme/api/pull/8")]
     harness = _Flow(database, client)
     harness.poll()
     harness.send_review("api:pr_review:1", "m1")
@@ -194,24 +215,22 @@ def flow(database: Database) -> _Flow:
     return harness
 
 
-def _reopen_task_one(harness: _Flow) -> int:
-    harness.client.events.append(_pull(3, "T1", "u1b"))
-    harness.poll()
-    return harness.send_review("api:pr_review:3", "m3")
+def _tick_twice(replacer: CopyReplacer) -> None:
+    asyncio.run(replacer.tick())
+    asyncio.run(replacer.tick())
 
 
-def test_the_older_review_of_a_task_is_deleted_and_one_live_copy_remains(
+def test_an_announcement_of_the_same_pull_request_deletes_the_older_copy(
     flow: _Flow, database: Database
 ) -> None:
     older = _number(database, "api:pr_review:1")
-    newer = _reopen_task_one(flow)
+    newer = flow.announce(3, "T1", URL, "m3")
     deleter = _Deleter()
 
-    asyncio.run(flow.replacer(deleter).tick())
-    asyncio.run(flow.replacer(deleter).tick())
+    _tick_twice(flow.replacer(deleter))
 
     assert deleter.deleted == ["m1"]
-    assert _live_refs(database) == ["m2", "m3"]
+    assert _live_refs(database) == {"m2", "m3"}
     old_signal = SignalStore(database).get(older)
     assert old_signal is not None
     assert old_signal.state is SignalState.CLOSED
@@ -220,8 +239,60 @@ def test_the_older_review_of_a_task_is_deleted_and_one_live_copy_remains(
     assert new_signal.state is SignalState.NEW
 
 
-def test_a_refused_deletion_leaves_the_old_copy_edited_to_say_it_was_replaced(flow: _Flow) -> None:
-    _reopen_task_one(flow)
+def test_another_pull_request_of_the_same_task_is_left_alone(
+    flow: _Flow, database: Database
+) -> None:
+    flow.announce(3, "T1", "https://github.com/acme/api/pull/9", "m3")
+    deleter = _Deleter()
+
+    _tick_twice(flow.replacer(deleter))
+
+    assert deleter.deleted == []
+    assert _live_refs(database) == {"m1", "m2", "m3"}
+
+
+def test_a_review_of_another_project_with_the_same_url_is_left_alone(
+    flow: _Flow, database: Database
+) -> None:
+    messages = MessageStore(database, _Reporter())
+    other = (
+        SignalStore(database)
+        .insert_if_absent(
+            NewSignal(
+                "other:pr_review:9",
+                "other",
+                "pr_review",
+                "pr_opened",
+                "text",
+                "T1",
+                pull_request=PullRequest(URL, 1),
+            ),
+            NOW,
+        )
+        .row_id
+    )
+    row = messages.record_outbound(
+        signal_number=other,
+        place=OWNER,
+        purpose=Purpose.NOTICE,
+        body=Message("Other project"),
+        notice_key="review:other",
+        now=NOW,
+    )
+    messages.confirm_delivery(row.row_id, "mo")
+
+    flow.announce(3, "T1", URL, "m3")
+    deleter = _Deleter()
+    _tick_twice(flow.replacer(deleter))
+
+    assert deleter.deleted == ["m1"]
+    assert _live_refs(database) == {"m2", "mo", "m3"}
+
+
+def test_a_refused_deletion_leaves_the_old_copy_edited_to_say_it_was_replaced(
+    flow: _Flow,
+) -> None:
+    flow.announce(3, "T1", URL, "m3")
     deleter = _Deleter(refuse=True)
 
     asyncio.run(flow.replacer(deleter).tick())
@@ -231,3 +302,50 @@ def test_a_refused_deletion_leaves_the_old_copy_edited_to_say_it_was_replaced(fl
     assert ref == "m1"
     assert message.buttons == ()
     assert message.text.endswith(REPLACED_LINE)
+
+
+def test_a_deletion_cut_short_by_a_restart_is_tried_again_and_one_live_copy_remains(
+    flow: _Flow, database: Database
+) -> None:
+    flow.announce(3, "T1", URL, "m3")
+    with pytest.raises(_CrashError):
+        asyncio.run(flow.replacer(_DiesBeforeTheCall()).tick())
+
+    deleter = _Deleter()
+    _tick_twice(flow.replacer(deleter))
+
+    assert deleter.deleted == ["m1"]
+    assert _live_refs(database) == {"m2", "m3"}
+
+
+def test_copies_sent_before_review_copies_had_a_scope_are_replaced_too(database: Database) -> None:
+    """Two reviews of one URL that the old behavior left open are both replaced by a new one."""
+    client = _Client()
+    client.events = [_pull(1, "T1", "u0")]
+    flow = _Flow(database, client)
+    flow.poll()
+    for number, ref in ((10, "legacy-a"), (11, "legacy-b")):
+        SignalStore(database).insert_if_absent(
+            NewSignal(
+                f"{PROJECT}:pr_review:{number}",
+                PROJECT,
+                "pr_review",
+                "pr_opened",
+                "text",
+                "T1",
+                pull_request=PullRequest(URL, 1),
+            ),
+            NOW,
+        )
+        flow.send_review(f"{PROJECT}:pr_review:{number}", ref)
+
+    flow.announce(2, "T1", URL, "m-new")
+    deleter = _Deleter()
+    _tick_twice(flow.replacer(deleter))
+
+    assert sorted(deleter.deleted) == ["legacy-a", "legacy-b"]
+    assert _live_refs(database) == {"m-new"}
+    for number in (10, 11):
+        stored = SignalStore(database).by_id(f"{PROJECT}:pr_review:{number}")
+        assert stored is not None
+        assert stored.state is SignalState.CLOSED

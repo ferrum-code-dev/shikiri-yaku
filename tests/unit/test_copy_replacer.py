@@ -11,12 +11,7 @@ from pydantic import TypeAdapter
 
 from shikiri_yaku.adapters.telegram import MESSAGE_TEXT_LIMIT, telegram_place
 from shikiri_yaku.app.copy_replacer import CopyReplacer
-from shikiri_yaku.domain.outbound import (
-    REMINDERS_STOPPED_LINE,
-    REPLACED_LINE,
-    TASK_SLOT_PREFIX,
-    Purpose,
-)
+from shikiri_yaku.domain.outbound import REMINDERS_STOPPED_LINE, REPLACED_LINE, Purpose
 from shikiri_yaku.journal import (
     Database,
     Delivery,
@@ -41,7 +36,6 @@ SLOT: Final = "question"
 OLDER: Final = "1001/42"
 NEWER: Final = "1001/43"
 QUESTION: Final = Message("S1 · question", (Button("Keep", "a:1:1"),))
-TASK_SLOT: Final = f"{TASK_SLOT_PREFIX}api:T-1:review"
 _BODY: Final = TypeAdapter(Message)
 
 
@@ -272,16 +266,66 @@ def test_a_transient_failure_is_tried_again_by_the_next_tick(journal: _Journal) 
     assert journal.state(OLDER) == Delivery.DELETED
 
 
-def test_an_attempt_cut_short_by_a_crash_is_not_repeated(journal: _Journal) -> None:
+class _CrashError(Exception):
+    """Stands for the process dying in the middle of a deletion."""
+
+
+class _DiesBeforeTheCall:
+    async def delete(self, message_ref: str) -> None:
+        del message_ref
+        raise _CrashError
+
+
+class _DiesAfterTheCall:
+    """The platform deletes the copy, then the process dies before the journal hears of it."""
+
+    def __init__(self) -> None:
+        self.deleted: list[str] = []
+
+    async def delete(self, message_ref: str) -> None:
+        self.deleted.append(message_ref)
+        raise _CrashError
+
+
+def test_a_deletion_cut_short_before_the_platform_is_asked_is_tried_again_after_a_restart(
+    journal: _Journal,
+) -> None:
     journal.send(OLDER)
     journal.send(NEWER)
-    journal.replacements.begin_deletion(journal.replacements.superseded()[0].message_id)
-    channel = _Channel(journal.database)
+    with pytest.raises(_CrashError):
+        _tick(journal.replacer(_DiesBeforeTheCall()))  # type: ignore[arg-type]
+    assert journal.state(OLDER) == Delivery.DELETE_ATTEMPTED
 
+    channel = _Channel(journal.database)
     _tick(journal.replacer(channel))
 
-    assert channel.deleted == []
-    assert journal.state(OLDER) == Delivery.DELETE_ATTEMPTED
+    assert channel.deleted == [OLDER]
+    assert journal.state(OLDER) == Delivery.DELETED
+
+
+def test_a_deletion_cut_short_after_the_platform_deleted_the_copy_is_not_repeated(
+    journal: _Journal,
+) -> None:
+    journal.send(OLDER)
+    journal.send(NEWER)
+    dying = _DiesAfterTheCall()
+    with pytest.raises(_CrashError):
+        _tick(journal.replacer(dying))  # type: ignore[arg-type]
+    assert dying.deleted == [OLDER]
+
+    channel = _Channel(
+        journal.database, failures=(ChannelRefusedError("message to delete not found"),)
+    )
+    replacer = journal.replacer(channel)
+    _tick(replacer)
+    _tick(replacer)
+
+    assert channel.deleted == [OLDER]
+    assert journal.state(NEWER) == Delivery.SENT
+    assert journal.notices() == 0
+    [edit] = journal.to_edit()
+    assert edit.message_ref == OLDER
+    assert edit.message.text.endswith(REPLACED_LINE)
 
 
 def test_undo_leaves_alone_a_copy_whose_body_a_secret_deletion_dropped(journal: _Journal) -> None:
@@ -303,49 +347,11 @@ def test_undo_leaves_alone_a_copy_whose_body_a_secret_deletion_dropped(journal: 
     assert journal.state(OLDER) == Delivery.DELETE_ATTEMPTED
 
 
-@pytest.mark.parametrize(
-    ("old_slot", "new_slot", "signal", "replaced"),
-    [
-        pytest.param(TASK_SLOT, TASK_SLOT, 2, True, id="a task's newer copy from another signal"),
-        pytest.param(TASK_SLOT, TASK_SLOT, 1, True, id="a task's newer copy from the same signal"),
-        pytest.param(
-            TASK_SLOT,
-            f"{TASK_SLOT_PREFIX}api:T-2:review",
-            2,
-            False,
-            id="another task of the same project",
-        ),
-        pytest.param(
-            TASK_SLOT,
-            f"{TASK_SLOT_PREFIX}other:T-1:review",
-            2,
-            False,
-            id="the same task id of another project",
-        ),
-        pytest.param(SLOT, SLOT, 2, False, id="an ordinary slot still needs the same signal"),
-    ],
-)
-def test_a_task_slot_is_replaced_by_its_task_from_any_signal_only(
-    journal: _Journal,
-    *,
-    old_slot: str,
-    new_slot: str,
-    signal: int,
-    replaced: bool,
-) -> None:
-    journal.send(OLDER, slot=old_slot)
-    journal.send(NEWER, signal=signal, slot=new_slot)
-
-    assert [copy.message_ref for copy in journal.replacements.superseded()] == (
-        [OLDER] if replaced else []
-    )
-
-
 def test_a_copy_edited_to_reminders_stopped_is_still_replaced_by_its_newer_copy(
     journal: _Journal,
 ) -> None:
-    journal.send(OLDER, slot=TASK_SLOT)
-    journal.send(NEWER, signal=2, slot=TASK_SLOT)
+    journal.send(OLDER, slot=SLOT)
+    journal.send(NEWER, slot=SLOT)
     journal.database.connection.execute(
         "UPDATE messages SET final_body = ?, final_line = ? WHERE platform_message_id = ?",
         (_BODY.dump_json(QUESTION).decode(), REMINDERS_STOPPED_LINE, OLDER),
@@ -355,8 +361,8 @@ def test_a_copy_edited_to_reminders_stopped_is_still_replaced_by_its_newer_copy(
 
 
 def test_a_copy_edited_to_a_resolution_is_left_to_the_copy_editor(journal: _Journal) -> None:
-    journal.send(OLDER, slot=TASK_SLOT)
-    journal.send(NEWER, signal=2, slot=TASK_SLOT)
+    journal.send(OLDER, slot=SLOT)
+    journal.send(NEWER, slot=SLOT)
     journal.database.connection.execute(
         "UPDATE messages SET final_body = ?, final_line = ? WHERE platform_message_id = ?",
         (_BODY.dump_json(QUESTION).decode(), "Resolved: answer", OLDER),

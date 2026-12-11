@@ -2,19 +2,23 @@
 
 ## Planned work: Replace a pull request's older message (T-203)
 
-When Shikiru addresses issues in an open pull request, the task waits for its merge again and Shikiru sends a new `pr_opened` event. The new review message appeared while the older one stayed live with its buttons, so the chat held two messages for one pull request. The older review is replaced, as E7 replaces a message: it is deleted, and only a refused deletion leaves it edited to the line that says it was replaced.
+The PO reports that when Shikiru addresses issues in an open pull request and the task returns to waiting for its merge, a new review message for the same pull request appears and the older one stays with its buttons. The fix is scoped to the pull request URL, the identity the PO means by "the same PR", and the older review is replaced as E7 replaces a message: it is deleted, and only a refused deletion leaves it edited to the line that says it was replaced.
 
-### T-203. Delete the older review message of a task (normal)
+What Shikiru does, from its own source (`shikiru` 0.11.0, `engine/integration.py`, `domain/events.py`): `pr_opened` is appended each time an integration opens or edits a pull request, with the same URL when the pull request is still open. An open pull request is ended for restart only by a `pr_closed` or `integration_conflict` escalation; the next integration then runs `merge()` again, which edits the same open PR and appends `pr_opened` again. A feedback round (`feedback_prepared`, `feedback_published`) does not append `pr_opened`. The Operator's local event store (`.shikiru/state.db`, 11 pull requests) holds no restart and no second announcement, so the PO's case is not reproduced from data here. The second announcement with the same URL is what the source establishes; the PO's exact sequence is not verified.
 
-A task's `pr_opened` event closes the task's older open review signal (no final line, so its copies are not edited) and gives the new review signal the task's review slot, which carries the project. The replacer deletes the older copies of that slot from any signal of the task, after the attempt is journaled and once the newer copy is sent. The first sync keeps only the newest open pull request of each task. The ordinary slots keep their rule: the same signal only.
+### T-203. Delete the older review message of a pull request (normal)
+
+A `pr_opened` event closes the open review signals of the same project and URL, except the new signal, with no final line, so their copies are not edited. The new review message has no slot. The replacer deletes a review copy when a newer review copy of the same project and URL has been sent in the same place, found by joining the signals, so copies sent before this change are covered without a migration. The deletion is journaled before the call. An attempt cut short by a crash is tried again on the next start: a copy the platform already deleted is refused and kept as replaced. The first sync keeps only the newest announcement of each URL. The ordinary slots keep their rule: the same signal only.
 
 Acceptance criteria:
-* A newer pull request of a task closes the older review signal and deletes its message; the task keeps one live review message.
+* A `pr_opened` of a pull request closes its older open review and deletes its message; one live review message remains for that URL.
 * A deletion the platform refuses edits the older message to "Replaced by a newer message" without buttons.
-* Another task's review, the same task id in another project, and an ordinary slot of another signal are not replaced.
-* The first sync keeps only the newest open pull request per task; a pull request without a task closes nothing; replaying an event changes nothing.
+* A different pull request of the same task, the same URL in another project, and an ordinary slot of another signal are not replaced.
+* A copy sent before this change, with no slot, is replaced by the next announcement; two such duplicates are both replaced.
+* A deletion cut short before or after the platform call is tried again after a restart and leaves one live copy.
+* The first sync keeps only the newest announcement per URL; replaying an announcement changes nothing.
 * A copy whose reminders were stopped is still replaced; a copy finished with a resolution is left to the copy editor.
-* `docs/design.md` is unchanged.
+* `docs/design.md` is unchanged; the design does not describe replacement (see the report).
 * `uv run poe check` passes.
 
 ## Planned work: Keep a stopped macOS service stopped (T-202)

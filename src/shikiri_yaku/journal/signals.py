@@ -146,6 +146,7 @@ class SignalStore:
                 AND (:escalation_id IS NULL OR escalation_id = :escalation_id)
                 AND (:task_id IS NULL OR task_id = :task_id)
                 AND (:reason IS NULL OR reason = :reason)
+                AND (:pull_url IS NULL OR pr_url = :pull_url)
                 AND (:except_id IS NULL OR id <> :except_id)
             """,
             {
@@ -160,6 +161,7 @@ class SignalStore:
                 "task_id": closing.task_id,
                 "reason": closing.reason,
                 "final_line": closing.final_line,
+                "pull_url": closing.pull_url,
                 "except_id": closing.except_id,
             },
         ).rowcount
