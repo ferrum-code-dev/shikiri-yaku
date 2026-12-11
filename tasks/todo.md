@@ -1,5 +1,9 @@
 # Todo
 
+## Planned work: Replace a pull request's older message (T-203)
+
+- [x] T-203. Delete the older review message of a pull request: the T-216 conflict retry's same-URL re-announcement closes the old signal and deletes its review copy; an interrupted deletion is tried again, and scheduled reminders remain separate.
+
 ## Planned work: Keep a stopped macOS service stopped (T-202)
 
 - [x] T-202. Keep a stopped macOS service stopped: stop unloads the job; start, restart and status follow `launchctl print`.

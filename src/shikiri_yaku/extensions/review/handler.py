@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from shikiri_yaku.domain.outbound import Purpose
+from shikiri_yaku.domain.outbound import REVIEW_KEY, Purpose
 from shikiri_yaku.domain.outcome import Forward, Notified
 from shikiri_yaku.extensions.review.message import review_message
 from shikiri_yaku.ports import ShikiruError
@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
 NOTHING_TRIED: Final = "nothing, the pull request of the signal is not on record"
 SENT: Final = "sent the review message to the PO"
-NOTICE_KEY: Final = "review"
 
 
 class ReviewHandler:
@@ -74,7 +73,7 @@ class ReviewHandler:
                 in_component_place=in_component_place,
                 max_text=self._max_text,
             ),
-            key=f"{NOTICE_KEY}:{number}",
+            key=f"{REVIEW_KEY}:{number}",
             now=self._clock.now(),
             standing=True,
         )

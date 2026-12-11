@@ -6,8 +6,8 @@ from typing import TYPE_CHECKING, Final
 
 from shikiri_yaku.domain.classification import Category
 from shikiri_yaku.domain.extension import LegacyCopy, Rule
+from shikiri_yaku.domain.outbound import REVIEW_KEY
 from shikiri_yaku.domain.signal import Kind
-from shikiri_yaku.extensions.review.handler import NOTICE_KEY
 
 if TYPE_CHECKING:
     from shikiri_yaku.domain.signal import Signal
@@ -16,7 +16,7 @@ REVIEW: Final = Category("review")
 
 REVIEW_RULE: Final = Rule(kinds=frozenset({Kind.PR_REVIEW}))
 LEGACY_COPIES: Final = (
-    LegacyCopy(f"{NOTICE_KEY}:", frozenset({Kind.PR_REVIEW})),
+    LegacyCopy(f"{REVIEW_KEY}:", frozenset({Kind.PR_REVIEW})),
     LegacyCopy("forward:", frozenset({Kind.PR_REVIEW}), requires_pull_request=True),
 )
 

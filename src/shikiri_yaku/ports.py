@@ -1169,11 +1169,12 @@ class SecretLog(Protocol):
 
 
 class Replacements(Protocol):
-    """Sent copies that a newer copy of the same slot has replaced, and their deletion.
+    """Sent copies that a newer copy has replaced, and their deletion.
 
     `superseded` lists them, oldest first. Each deletion is journaled before the platform is asked.
     A deletion the platform refuses for good keeps the copy as its final state, with the line that
-    says it was replaced and no buttons; one that fails for a transient reason is tried again.
+    says it was replaced and no buttons; one that fails for a transient reason, or was cut short by
+    a crash, is tried again.
     """
 
     def superseded(self) -> list[SentCopy]: ...

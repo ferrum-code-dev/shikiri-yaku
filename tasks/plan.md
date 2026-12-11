@@ -1,5 +1,28 @@
 # Task plan
 
+## Planned work: Replace a pull request's older message (T-203)
+
+The PO reports that when Shikiru addresses issues in an open pull request and the task returns to waiting for its merge, a new review message for the same pull request appears and the older one stays with its buttons. The fix is scoped to the pull request URL, the identity the PO means by "the same PR", and the older review is replaced as E7 replaces a message: it is deleted, and only a refused deletion leaves it edited to the line that says it was replaced.
+
+Read-only Shikiru history for T-216 confirms the reported re-announcement. Event 5887 opened `https://github.com/ferrum-code-dev/shikiru/pull/16` at 19:41:48Z; the history later records feedback starting, two `integration_blocked` escalations and retries, then event 5981 as `integration_conflict` (E-71), event 5982 as its retry resolution, and event 6007 opening the same URL again at 21:26:24Z. The second `pr_opened` follows the conflict retry; the prior feedback start is in the history, but the history does not attribute the re-announcement to feedback itself. Shikiru's task interface uses numeric event IDs (5887 and 6007); S-413 and S-421 use the Operator's signal-number format (`S41` in the design), so they are Operator journal rows. The configured Shikiri-yaku `stats` interface exposes aggregate figures only, so it does not provide a direct row-to-event mapping for those two numbers.
+
+### T-203. Delete the older review message of a pull request (normal)
+
+A `pr_opened` event closes the open review signals of the same project and URL, except the new signal, with no final line, so their copies are not edited. The new review message has no slot. The replacer deletes an actual review copy only when a later review signal has sent its `review:<signal number>` copy for the same project and URL in the same place. Older forwarded copies count when the review signal has recorded PR metadata. Reminder notices and other messages tied to either signal cannot replace a review copy or be replaced by one. The signal join covers copies sent before this change without a migration. The deletion is journaled before the call. An attempt cut short by a crash is tried again on the next start: a copy the platform already deleted is refused and kept as replaced. The first sync keeps only the newest announcement of each URL. The ordinary slots keep their rule: the same signal only.
+
+Acceptance criteria:
+* A `pr_opened` of a pull request closes its older open review and deletes its message; one live review message remains for that URL.
+* The observed T-216 sequence (`pr_opened`, `integration_conflict`, retry, later same-URL `pr_opened`) closes and replaces the older review.
+* A deletion the platform refuses edits the older message to "Replaced by a newer message" without buttons.
+* A different pull request of the same task, the same URL in another project, and an ordinary slot of another signal are not replaced.
+* Scheduling and delivering a reminder does not replace the review copy; a later same-URL review replaces only that copy and leaves the reminder in place.
+* A copy sent before this change, with no slot, is replaced by the next announcement; two such duplicates are both replaced.
+* A deletion cut short before or after the platform call is tried again after a restart and leaves one live copy.
+* The first sync keeps only the newest announcement per URL; replaying an announcement changes nothing.
+* A copy whose reminders were stopped is still replaced; a copy finished with a resolution is left to the copy editor.
+* `docs/design.md` is unchanged; the design does not describe replacement (see the report).
+* `uv run poe check` passes.
+
 ## Planned work: Keep a stopped macOS service stopped (T-202)
 
 On macOS `service stop` ran `launchctl kill SIGTERM` and left the job loaded. The unit has `KeepAlive` with `SuccessfulExit` false, so launchd restarted a job whose last run failed. A stop sent between two runs found the job not running and reported it stopped, while launchd went on restarting it (observed 2026-11-28: exit status 1, a restart about every 10 seconds). Linux does not change.

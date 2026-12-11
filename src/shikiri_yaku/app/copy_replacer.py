@@ -17,7 +17,8 @@ class CopyReplacer:
     A deletion the platform refuses for good (ChannelRefusedError, e.g. a copy older than the
     platform allows) is not repeated: the copy keeps its text and is edited to say it was replaced.
     A transient failure (ChannelError) puts the copy back, and the next tick tries again. An attempt
-    cut short by a crash stays attempted and is not repeated, because its outcome is unknown.
+    cut short by a crash is tried again too: when the platform had already deleted the copy, the
+    retry is refused and the copy is kept as replaced, so the copy is never left behind.
     """
 
     def __init__(
