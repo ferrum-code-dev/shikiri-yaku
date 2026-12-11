@@ -8,13 +8,14 @@ Read-only Shikiru history for T-216 confirms the reported re-announcement. Event
 
 ### T-203. Delete the older review message of a pull request (normal)
 
-A `pr_opened` event closes the open review signals of the same project and URL, except the new signal, with no final line, so their copies are not edited. The new review message has no slot. The replacer deletes a review copy when a newer review copy of the same project and URL has been sent in the same place, found by joining the signals, so copies sent before this change are covered without a migration. The deletion is journaled before the call. An attempt cut short by a crash is tried again on the next start: a copy the platform already deleted is refused and kept as replaced. The first sync keeps only the newest announcement of each URL. The ordinary slots keep their rule: the same signal only.
+A `pr_opened` event closes the open review signals of the same project and URL, except the new signal, with no final line, so their copies are not edited. The new review message has no slot. The replacer deletes an actual review copy only when a later review signal has sent its `review:<signal number>` copy for the same project and URL in the same place. Older forwarded copies count when the review signal has recorded PR metadata. Reminder notices and other messages tied to either signal cannot replace a review copy or be replaced by one. The signal join covers copies sent before this change without a migration. The deletion is journaled before the call. An attempt cut short by a crash is tried again on the next start: a copy the platform already deleted is refused and kept as replaced. The first sync keeps only the newest announcement of each URL. The ordinary slots keep their rule: the same signal only.
 
 Acceptance criteria:
 * A `pr_opened` of a pull request closes its older open review and deletes its message; one live review message remains for that URL.
 * The observed T-216 sequence (`pr_opened`, `integration_conflict`, retry, later same-URL `pr_opened`) closes and replaces the older review.
 * A deletion the platform refuses edits the older message to "Replaced by a newer message" without buttons.
 * A different pull request of the same task, the same URL in another project, and an ordinary slot of another signal are not replaced.
+* Scheduling and delivering a reminder does not replace the review copy; a later same-URL review replaces only that copy and leaves the reminder in place.
 * A copy sent before this change, with no slot, is replaced by the next announcement; two such duplicates are both replaced.
 * A deletion cut short before or after the platform call is tried again after a restart and leaves one live copy.
 * The first sync keeps only the newest announcement per URL; replaying an announcement changes nothing.

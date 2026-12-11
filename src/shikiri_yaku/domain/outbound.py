@@ -54,6 +54,8 @@ QUESTION_SLOT: Final = "question"
 INSTALL_SLOT: Final = "install"
 # keep: the notice key of a forwarded signal is this name, a colon and its number
 FORWARD_KEY: Final = "forward"
+# keep: the notice key of a pull request review is this name, a colon and its number
+REVIEW_KEY: Final = "review"
 TIME_FORMAT: Final = "%H:%M UTC"  # keep: the Operator has no time zone setting; its clock is UTC
 _CUT_MARK: Final = "…"
 

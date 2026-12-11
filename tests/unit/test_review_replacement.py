@@ -1,16 +1,17 @@
 """A pull request announced again replaces its older review message: the old copy is deleted.
 
 The event source closes the older review of the same URL, the review handler sends the newer
-message, and the replacer deletes the older copy. Another pull request, another project and copies
-sent before review copies had slots are handled the same way. A deletion the platform refuses
-leaves the old copy edited to the line that says it was replaced, and a deletion cut short by a
-restart is tried again.
+message, and the replacer deletes the older copy. A scheduled reminder stays, and only a newer
+review signal can replace a review copy. Another pull request, another project and copies sent
+before review copies had slots are handled the same way. A deletion the platform refuses leaves
+the old copy edited to the line that says it was replaced, and a deletion cut short by a restart
+is tried again.
 """
 
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final, cast
 
 import pytest
@@ -18,6 +19,8 @@ import pytest
 from shikiri_yaku.adapters.telegram import MESSAGE_TEXT_LIMIT
 from shikiri_yaku.app.copy_replacer import CopyReplacer
 from shikiri_yaku.app.event_source import EventSource
+from shikiri_yaku.app.outbox_sender import OutboxSender
+from shikiri_yaku.app.scheduler import Scheduler
 from shikiri_yaku.domain.outbound import REPLACED_LINE, Purpose
 from shikiri_yaku.domain.place import Place
 from shikiri_yaku.domain.signal import PullRequest
@@ -30,6 +33,7 @@ from shikiri_yaku.journal import (
     JournalFinalEdits,
     JournalOutbox,
     JournalReplacements,
+    JournalSchedule,
     MessageStore,
     NewSignal,
     OpStore,
@@ -38,11 +42,13 @@ from shikiri_yaku.journal import (
 )
 from shikiri_yaku.journal.replies import JournalReplies
 from shikiri_yaku.ports import ChannelRefusedError, Message, ShikiruEvent, ShikiruLinkDownError
+from shikiri_yaku.settings import REMINDER_FIRST_H, REMINDER_REPEAT_H
 from tests.support.places import FixedPlaces
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+    from shikiri_yaku.domain.schedule import Parked
     from shikiri_yaku.ports import ShikiruClient
 
 PROJECT: Final = "api"
@@ -56,8 +62,11 @@ T216_URL: Final = "https://github.com/ferrum-code-dev/shikiru/pull/16"
 
 
 class _Clock:
+    def __init__(self, moment: datetime = NOW) -> None:
+        self.moment = moment
+
     def now(self) -> datetime:
-        return NOW
+        return self.moment
 
     async def sleep(self, seconds: float) -> None:
         del seconds
@@ -86,6 +95,20 @@ class _Client:
 class _Reporter:
     def report(self, line: str) -> None:
         pytest.fail(line)
+
+
+class _WakeTarget:
+    async def wake(self, parked: Parked) -> None:
+        del parked
+
+
+class _Sender:
+    def __init__(self) -> None:
+        self.sent: list[tuple[Place, Message]] = []
+
+    async def send(self, place: Place, message: Message) -> str:
+        self.sent.append((place, message))
+        return "m-reminder"
 
 
 class _Deleter:
@@ -258,6 +281,41 @@ def test_an_announcement_of_the_same_pull_request_deletes_the_older_copy(
     assert new_signal.state is SignalState.NEW
 
 
+def test_a_reminder_stays_and_only_a_reannounced_review_replaces_the_review_copy(
+    flow: _Flow, database: Database
+) -> None:
+    number = _number(database, "api:pr_review:1")
+    flow.signals.transition(number, SignalState.NEW, SignalState.HANDLING, NOW)
+    flow.signals.transition(number, SignalState.HANDLING, SignalState.FORWARDED, NOW)
+    clock = _Clock(NOW + timedelta(hours=REMINDER_FIRST_H))
+    schedule = JournalSchedule(database, flow.signals, flow.messages, OpStore(database))
+    scheduler = Scheduler(
+        schedule,
+        _WakeTarget(),
+        clock,
+        interval_s=1,
+        reminder_first_h=REMINDER_FIRST_H,
+        reminder_repeat_h=REMINDER_REPEAT_H,
+    )
+    asyncio.run(scheduler.tick())
+    sender = _Sender()
+    outbox = JournalOutbox(database, flow.messages)
+    asyncio.run(OutboxSender(outbox, sender, clock, interval_s=1).tick())
+
+    assert len(sender.sent) == 1
+    assert sender.sent[0][1].text.startswith("Still waiting for your answer:")
+    deleter = _Deleter()
+    asyncio.run(flow.replacer(deleter).tick())
+    assert deleter.deleted == []
+    assert _live_refs(database) == {"m1", "m2", "m-reminder"}
+
+    flow.announce(3, "T1", URL, "m3")
+    _tick_twice(flow.replacer(deleter))
+
+    assert deleter.deleted == ["m1"]
+    assert _live_refs(database) == {"m2", "m-reminder", "m3"}
+
+
 def test_t216_conflict_retry_reannounces_the_same_pr_and_replaces_its_review_copy(
     database: Database,
 ) -> None:
@@ -395,8 +453,8 @@ def test_copies_sent_before_review_copies_had_a_scope_are_replaced_too(database:
     client.events = [_pull(1, "T1", "u0")]
     flow = _Flow(database, client)
     flow.poll()
-    for number, ref in ((10, "legacy-a"), (11, "legacy-b")):
-        SignalStore(database).insert_if_absent(
+    for index, (number, ref) in enumerate(((10, "legacy-a"), (11, "legacy-b"))):
+        stored = SignalStore(database).insert_if_absent(
             NewSignal(
                 f"{PROJECT}:pr_review:{number}",
                 PROJECT,
@@ -408,7 +466,18 @@ def test_copies_sent_before_review_copies_had_a_scope_are_replaced_too(database:
             ),
             NOW,
         )
-        flow.send_review(f"{PROJECT}:pr_review:{number}", ref)
+        if index == 0:
+            row = flow.messages.record_outbound(
+                signal_number=stored.row_id,
+                place=OWNER,
+                purpose=Purpose.NOTICE,
+                body=Message("Legacy review"),
+                notice_key=f"forward:{stored.row_id}",
+                now=NOW,
+            )
+            flow.messages.confirm_delivery(row.row_id, ref)
+        else:
+            flow.send_review(f"{PROJECT}:pr_review:{number}", ref)
 
     flow.announce(2, "T1", URL, "m-new")
     deleter = _Deleter()

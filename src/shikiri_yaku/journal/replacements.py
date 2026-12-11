@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter
 
-from shikiri_yaku.domain.outbound import REMINDERS_STOPPED_LINE
+from shikiri_yaku.domain.outbound import FORWARD_KEY, REMINDERS_STOPPED_LINE, REVIEW_KEY
 from shikiri_yaku.domain.signal import Kind
 from shikiri_yaku.journal.final_edits import final_copy
 from shikiri_yaku.journal.messages import Delivery, Direction
@@ -33,9 +33,10 @@ class JournalReplacements:
     or the reminders-stopped line, which a tap leaves on a copy still shown. A copy with any other
     final state is finished by the CopyEditor instead.
 
-    A review copy has no slot. Its pull request is the identity: a newer review of the same project
-    and URL replaces it, whichever signal it came from, so copies sent before slots existed are
-    replaced too. Every other slot needs the same signal.
+    A review copy has no slot. Its pull request is the identity: a copy keyed as a review of a
+    later signal for the same project and URL replaces it, so reminders and other notices cannot
+    replace it or be replaced. Older forwarded review copies with recorded pull requests count;
+    every other slot needs the same signal.
 
     An attempt that a crash cut short stays attempted and is superseded again. The ticks run one
     after another and resolve every attempt they start, so an attempt found at the start of a tick
@@ -67,8 +68,14 @@ class JournalReplacements:
                     JOIN signals AS newer_signal ON newer_signal.number = newer.signal_number
                     WHERE newer.id > old.id AND newer.direction = :out AND newer.delivery = :sent
                       AND old_signal.kind = :review AND newer_signal.kind = :review
+                      AND newer_signal.number > old_signal.number
                       AND newer_signal.project = old_signal.project
                       AND newer_signal.pr_url = old_signal.pr_url
+                      AND old.notice_key IN (
+                          :review_key || ':' || old_signal.number,
+                          :forward_key || ':' || old_signal.number
+                      )
+                      AND newer.notice_key = :review_key || ':' || newer_signal.number
                       AND newer.channel = old.channel AND newer.place = old.place
                 )
               )
@@ -80,6 +87,8 @@ class JournalReplacements:
                 "attempted": Delivery.DELETE_ATTEMPTED,
                 "stopped": REMINDERS_STOPPED_LINE,
                 "review": Kind.PR_REVIEW,
+                "forward_key": FORWARD_KEY,
+                "review_key": REVIEW_KEY,
             },
         ).fetchall()
         return [SentCopy(row["id"], row["platform_message_id"]) for row in rows]
