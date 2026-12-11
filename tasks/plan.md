@@ -1,5 +1,22 @@
 # Task plan
 
+## Planned work: Replace a pull request's older message (T-203)
+
+When Shikiru addresses issues in an open pull request, the task waits for its merge again and Shikiru sends a new `pr_opened` event. The new review message appeared while the older one stayed live with its buttons, so the chat held two messages for one pull request. The older review is replaced, as E7 replaces a message: it is deleted, and only a refused deletion leaves it edited to the line that says it was replaced.
+
+### T-203. Delete the older review message of a task (normal)
+
+A task's `pr_opened` event closes the task's older open review signal (no final line, so its copies are not edited) and gives the new review signal the task's review slot, which carries the project. The replacer deletes the older copies of that slot from any signal of the task, after the attempt is journaled and once the newer copy is sent. The first sync keeps only the newest open pull request of each task. The ordinary slots keep their rule: the same signal only.
+
+Acceptance criteria:
+* A newer pull request of a task closes the older review signal and deletes its message; the task keeps one live review message.
+* A deletion the platform refuses edits the older message to "Replaced by a newer message" without buttons.
+* Another task's review, the same task id in another project, and an ordinary slot of another signal are not replaced.
+* The first sync keeps only the newest open pull request per task; a pull request without a task closes nothing; replaying an event changes nothing.
+* A copy whose reminders were stopped is still replaced; a copy finished with a resolution is left to the copy editor.
+* `docs/design.md` is unchanged.
+* `uv run poe check` passes.
+
 ## Planned work: Keep a stopped macOS service stopped (T-202)
 
 On macOS `service stop` ran `launchctl kill SIGTERM` and left the job loaded. The unit has `KeepAlive` with `SuccessfulExit` false, so launchd restarted a job whose last run failed. A stop sent between two runs found the job not running and reported it stopped, while launchd went on restarting it (observed 2026-11-28: exit status 1, a restart about every 10 seconds). Linux does not change.

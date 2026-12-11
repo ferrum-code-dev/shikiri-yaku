@@ -74,6 +74,7 @@ class Closing:
     `final_line`, when given, is the line the closed signals' messages end with.
     `forwarded_only` leaves alone the signals the PO has not been shown yet or that are being
     handled: a source that learns the cause is gone may only close what the PO was told about.
+    `except_id` keeps one signal open: the newer signal that replaces the closed ones.
     """
 
     project: str
@@ -83,6 +84,7 @@ class Closing:
     reason: str | None = None
     final_line: str | None = None
     forwarded_only: bool = False
+    except_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

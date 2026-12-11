@@ -11,7 +11,12 @@ from pydantic import TypeAdapter
 
 from shikiri_yaku.adapters.telegram import MESSAGE_TEXT_LIMIT, telegram_place
 from shikiri_yaku.app.copy_replacer import CopyReplacer
-from shikiri_yaku.domain.outbound import REPLACED_LINE, Purpose
+from shikiri_yaku.domain.outbound import (
+    REMINDERS_STOPPED_LINE,
+    REPLACED_LINE,
+    TASK_SLOT_PREFIX,
+    Purpose,
+)
 from shikiri_yaku.journal import (
     Database,
     Delivery,
@@ -36,6 +41,7 @@ SLOT: Final = "question"
 OLDER: Final = "1001/42"
 NEWER: Final = "1001/43"
 QUESTION: Final = Message("S1 · question", (Button("Keep", "a:1:1"),))
+TASK_SLOT: Final = f"{TASK_SLOT_PREFIX}api:T-1:review"
 _BODY: Final = TypeAdapter(Message)
 
 
@@ -295,3 +301,65 @@ def test_undo_leaves_alone_a_copy_whose_body_a_secret_deletion_dropped(journal: 
     )
 
     assert journal.state(OLDER) == Delivery.DELETE_ATTEMPTED
+
+
+@pytest.mark.parametrize(
+    ("old_slot", "new_slot", "signal", "replaced"),
+    [
+        pytest.param(TASK_SLOT, TASK_SLOT, 2, True, id="a task's newer copy from another signal"),
+        pytest.param(TASK_SLOT, TASK_SLOT, 1, True, id="a task's newer copy from the same signal"),
+        pytest.param(
+            TASK_SLOT,
+            f"{TASK_SLOT_PREFIX}api:T-2:review",
+            2,
+            False,
+            id="another task of the same project",
+        ),
+        pytest.param(
+            TASK_SLOT,
+            f"{TASK_SLOT_PREFIX}other:T-1:review",
+            2,
+            False,
+            id="the same task id of another project",
+        ),
+        pytest.param(SLOT, SLOT, 2, False, id="an ordinary slot still needs the same signal"),
+    ],
+)
+def test_a_task_slot_is_replaced_by_its_task_from_any_signal_only(
+    journal: _Journal,
+    *,
+    old_slot: str,
+    new_slot: str,
+    signal: int,
+    replaced: bool,
+) -> None:
+    journal.send(OLDER, slot=old_slot)
+    journal.send(NEWER, signal=signal, slot=new_slot)
+
+    assert [copy.message_ref for copy in journal.replacements.superseded()] == (
+        [OLDER] if replaced else []
+    )
+
+
+def test_a_copy_edited_to_reminders_stopped_is_still_replaced_by_its_newer_copy(
+    journal: _Journal,
+) -> None:
+    journal.send(OLDER, slot=TASK_SLOT)
+    journal.send(NEWER, signal=2, slot=TASK_SLOT)
+    journal.database.connection.execute(
+        "UPDATE messages SET final_body = ?, final_line = ? WHERE platform_message_id = ?",
+        (_BODY.dump_json(QUESTION).decode(), REMINDERS_STOPPED_LINE, OLDER),
+    )
+
+    assert [copy.message_ref for copy in journal.replacements.superseded()] == [OLDER]
+
+
+def test_a_copy_edited_to_a_resolution_is_left_to_the_copy_editor(journal: _Journal) -> None:
+    journal.send(OLDER, slot=TASK_SLOT)
+    journal.send(NEWER, signal=2, slot=TASK_SLOT)
+    journal.database.connection.execute(
+        "UPDATE messages SET final_body = ?, final_line = ? WHERE platform_message_id = ?",
+        (_BODY.dump_json(QUESTION).decode(), "Resolved: answer", OLDER),
+    )
+
+    assert journal.replacements.superseded() == []

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
-from shikiri_yaku.domain.outbound import Purpose
+from shikiri_yaku.domain.outbound import TASK_SLOT_PREFIX, Purpose
 from shikiri_yaku.domain.outcome import Forward, Notified
 from shikiri_yaku.extensions.review.message import review_message
 from shikiri_yaku.ports import ShikiruError
@@ -19,6 +19,16 @@ if TYPE_CHECKING:
 NOTHING_TRIED: Final = "nothing, the pull request of the signal is not on record"
 SENT: Final = "sent the review message to the PO"
 NOTICE_KEY: Final = "review"
+
+
+def _slot(signal: Signal) -> str | None:
+    """Return the slot of a task's review copies: a newer pull request of the task replaces them.
+
+    The project is part of the slot because two projects may use the same task id in one chat.
+    """
+    if signal.task_id is None:
+        return None
+    return f"{TASK_SLOT_PREFIX}{signal.project}:{signal.task_id}:review"
 
 
 class ReviewHandler:
@@ -76,6 +86,7 @@ class ReviewHandler:
             ),
             key=f"{NOTICE_KEY}:{number}",
             now=self._clock.now(),
+            slot=_slot(signal),
             standing=True,
         )
         return Notified(SENT)

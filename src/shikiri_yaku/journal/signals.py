@@ -146,6 +146,7 @@ class SignalStore:
                 AND (:escalation_id IS NULL OR escalation_id = :escalation_id)
                 AND (:task_id IS NULL OR task_id = :task_id)
                 AND (:reason IS NULL OR reason = :reason)
+                AND (:except_id IS NULL OR id <> :except_id)
             """,
             {
                 "closed": SignalState.CLOSED,
@@ -159,6 +160,7 @@ class SignalStore:
                 "task_id": closing.task_id,
                 "reason": closing.reason,
                 "final_line": closing.final_line,
+                "except_id": closing.except_id,
             },
         ).rowcount
 

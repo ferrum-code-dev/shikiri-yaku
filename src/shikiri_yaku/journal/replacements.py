@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import TypeAdapter
 
+from shikiri_yaku.domain.outbound import REMINDERS_STOPPED_LINE, TASK_SLOT_PREFIX
 from shikiri_yaku.journal.final_edits import final_copy
 from shikiri_yaku.journal.messages import Delivery, Direction
 from shikiri_yaku.ports import Message, SentCopy
@@ -25,8 +26,12 @@ _BODY = TypeAdapter(Message)
 class JournalReplacements:
     """The journal side of the Replacements port: supersession is computed here, in SQL.
 
-    Only copies that show as live are superseded: a sent copy with a slot, a body and no final
-    state. A copy whose final state is already journaled is finished by the CopyEditor instead.
+    Only copies that show as live are superseded: a sent copy with a slot and a body, and either no
+    final state or the reminders-stopped line, which a tap leaves on a copy still shown. A copy with
+    any other final state is finished by the CopyEditor instead.
+
+    A slot of a task (`TASK_SLOT_PREFIX`) is replaced by a newer copy of it from any signal, because
+    a task's newer pull request is a new signal; every other slot needs the same signal.
     """
 
     def __init__(self, database: Database, messages: MessageStore, *, max_text: int) -> None:
@@ -39,16 +44,23 @@ class JournalReplacements:
             """
             SELECT old.id, old.platform_message_id FROM messages AS old
             WHERE old.direction = :out AND old.delivery = :sent AND old.slot IS NOT NULL
-              AND old.body IS NOT NULL AND old.final_body IS NULL
+              AND old.body IS NOT NULL
+              AND (old.final_body IS NULL OR old.final_line = :stopped)
               AND EXISTS (
                 SELECT 1 FROM messages AS newer
                 WHERE newer.id > old.id AND newer.direction = :out AND newer.delivery = :sent
-                  AND newer.slot = old.slot AND newer.signal_number IS old.signal_number
+                  AND newer.slot = old.slot
+                  AND (newer.signal_number IS old.signal_number OR old.slot GLOB :task_slots)
                   AND newer.channel = old.channel AND newer.place = old.place
               )
             ORDER BY old.id
             """,
-            {"out": Direction.OUT, "sent": Delivery.SENT},
+            {
+                "out": Direction.OUT,
+                "sent": Delivery.SENT,
+                "stopped": REMINDERS_STOPPED_LINE,
+                "task_slots": f"{TASK_SLOT_PREFIX}*",
+            },
         ).fetchall()
         return [SentCopy(row["id"], row["platform_message_id"]) for row in rows]
 

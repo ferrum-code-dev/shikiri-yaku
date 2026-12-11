@@ -444,3 +444,71 @@ def test_first_sync_opens_no_review_for_a_pull_request_of_a_task_cancelled_in_it
     source, _ = _source(database, client)
     asyncio.run(source.poll())
     assert _states(database) == {}
+
+
+def test_a_newer_pull_request_of_a_task_closes_its_older_review_and_leaves_other_tasks(
+    database: Database,
+) -> None:
+    client = _FakeClient()
+    source, _ = _source(database, client)
+    asyncio.run(source.poll())
+    client.events = [
+        _event(1, "pr_opened", task_id="T1", url="u1", branch="b", commits=["c1"]),
+        _event(2, "pr_opened", task_id="T2", url="u2", branch="b", commits=["c1"]),
+        _event(3, "pr_opened", task_id="T1", url="u1b", branch="b", commits=["c1", "c2"]),
+    ]
+    asyncio.run(source.poll())
+    assert _states(database) == {
+        "api:pr_review:1": SignalState.CLOSED,
+        "api:pr_review:2": SignalState.NEW,
+        "api:pr_review:3": SignalState.NEW,
+    }
+    assert _final_lines(database)["api:pr_review:1"] is None
+
+
+def test_the_newest_pull_request_of_a_task_is_not_closed_by_its_own_event_replayed(
+    database: Database,
+) -> None:
+    client = _FakeClient()
+    source, journal = _source(database, client)
+    asyncio.run(source.poll())
+    client.events = [
+        _event(1, "pr_opened", task_id="T1", url="u1", branch="b", commits=["c1"]),
+        _event(2, "pr_opened", task_id="T1", url="u1b", branch="b", commits=["c1", "c2"]),
+    ]
+    asyncio.run(source.poll())
+    before = (_states(database), _final_lines(database))
+    CursorStore(database, SignalStore(database)).record_batch(PROJECT, [], 1, None, NOW)
+    asyncio.run(source.poll())
+    assert (_states(database), _final_lines(database)) == before
+    assert journal.last_event_id(PROJECT) == 2
+
+
+def test_first_sync_keeps_only_the_newest_pull_request_of_each_task(database: Database) -> None:
+    client = _FakeClient()
+    client.events = [
+        _event(1, "pr_opened", task_id="T1", url="u1", branch="b1", commits=["c1"]),
+        _event(2, "pr_opened", task_id="T2", url="u2", branch="b2", commits=["c1"]),
+        _event(3, "pr_opened", task_id="T1", url="u1b", branch="b1", commits=["c1", "c2"]),
+    ]
+    source, _ = _source(database, client)
+    asyncio.run(source.poll())
+    assert _states(database) == {
+        "api:pr_review:2": SignalState.NEW,
+        "api:pr_review:3": SignalState.NEW,
+    }
+
+
+def test_a_pull_request_without_a_task_closes_no_other_review(database: Database) -> None:
+    client = _FakeClient()
+    source, _ = _source(database, client)
+    asyncio.run(source.poll())
+    client.events = [
+        _event(1, "pr_opened", task_id="T1", url="u1", branch="b", commits=["c1"]),
+        _event(2, "pr_opened", task_id=None, url="u2", branch="b", commits=["c1"]),
+    ]
+    asyncio.run(source.poll())
+    assert _states(database) == {
+        "api:pr_review:1": SignalState.NEW,
+        "api:pr_review:2": SignalState.NEW,
+    }

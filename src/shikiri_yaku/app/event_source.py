@@ -66,6 +66,9 @@ class _OpenPulls:
     def apply(self, event: ShikiruEvent) -> None:
         match event.kind:
             case EventKinds.PR_OPENED:
+                # keep: a task's newer pull request replaces its older one, as the live path does
+                if event.task_id is not None:
+                    self._close(event.task_id)
                 self._opened.append(event)
             case EventKinds.TASK_DONE | EventKinds.PR_WITHDRAWN | EventKinds.TASK_CANCELLED:
                 self._close(event.task_id)
@@ -145,7 +148,8 @@ class EventSource:
             for view in views
             if view.escalation.status == EscalationStatus.OPEN
         ]
-        changes.extend(self._review(event) for event in pulls.still_open())
+        for event in pulls.still_open():
+            changes.extend(self._review_changes(event))
         clean_stop = (
             lifecycle is not None
             and lifecycle.kind == EventKinds.ENGINE_STOPPED
@@ -183,7 +187,7 @@ class EventSource:
                 done = self._signal(event, Kind.TASK_DONE, event.kind)
                 return [done, self._closed_review(event, MERGED_LINE)]
             case EventKinds.PR_OPENED:
-                return [self._review(event)]
+                return self._review_changes(event)
             case EventKinds.PR_WITHDRAWN:
                 return [self._closed_review(event, WITHDRAWN_LINE)]
             case EventKinds.TASK_CANCELLED:
@@ -219,6 +223,20 @@ class EventSource:
 
     def _closed_review(self, event: ShikiruEvent, line: str) -> Closing:
         return Closing(self._project, kind=Kind.PR_REVIEW, task_id=event.task_id, final_line=line)
+
+    def _review_changes(self, event: ShikiruEvent) -> list[Change]:
+        """Return a pull request's review signal, closing the older reviews of its task first.
+
+        The closing keeps the new signal's own id open, so a replayed event changes nothing.
+        Without a task id the closing would match the reviews of every task, so none is closed.
+        """
+        review = self._review(event)
+        if event.task_id is None:
+            return [review]
+        replaced = Closing(
+            self._project, kind=Kind.PR_REVIEW, task_id=event.task_id, except_id=review.id
+        )
+        return [replaced, review]
 
     def _review(self, event: ShikiruEvent) -> Signal:
         data = _event_data(event, _PullRequestData)

@@ -52,6 +52,9 @@ REPLACED_LINE: Final = "Replaced by a newer message"
 # keep: a newer copy in the same slot and place replaces the older one once accepted
 QUESTION_SLOT: Final = "question"
 INSTALL_SLOT: Final = "install"
+# keep: a slot with this prefix belongs to a task, not to one signal; a newer copy of it replaces
+# keep: the older copies from any signal of that task, as a newer pull request does
+TASK_SLOT_PREFIX: Final = "task:"
 # keep: the notice key of a forwarded signal is this name, a colon and its number
 FORWARD_KEY: Final = "forward"
 TIME_FORMAT: Final = "%H:%M UTC"  # keep: the Operator has no time zone setting; its clock is UTC
