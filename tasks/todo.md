@@ -731,4 +731,4 @@ and their § numbers refer to the design before the R6 and R7 rewrites.
 
 ## Planned work: tools
 
-- [ ] T-204. Add the tool port, configuration, synchronization and presentation.
+- [x] T-204. Add the tool port, configuration, synchronization and presentation.

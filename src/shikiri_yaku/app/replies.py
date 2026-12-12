@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC
-from typing import TYPE_CHECKING, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal, Protocol
 
 from pydantic import PositiveInt, TypeAdapter, ValidationError
 
@@ -15,6 +15,7 @@ from shikiri_yaku.domain.callback import (
 from shikiri_yaku.domain.inbound import InboundKind
 from shikiri_yaku.domain.outbound import TIME_FORMAT, Purpose, fit, refusal_notice
 from shikiri_yaku.domain.secrets import secret_form
+from shikiri_yaku.domain.signal import Kind
 from shikiri_yaku.ports import (
     AgentOption,
     Button,
@@ -23,11 +24,12 @@ from shikiri_yaku.ports import (
     ResolutionKind,
     ResolvePayload,
     ShikiruRejectedError,
+    ToolError,
     escalation_choices,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from shikiri_yaku.app.commands import Commands
     from shikiri_yaku.app.expert_proposals import ExpertProposals
@@ -42,6 +44,7 @@ if TYPE_CHECKING:
         ReplyLog,
         ReplyOrigin,
         ShikiruClient,
+        ToolItem,
     )
 
 
@@ -52,6 +55,10 @@ type ConfirmKey = (
     tuple[Literal["confirm"], PositiveInt] | tuple[Literal["confirm"], PositiveInt, PositiveInt]
 )
 _CONFIRM_KEY = TypeAdapter[ConfirmKey](ConfirmKey)
+
+
+class ToolItems(Protocol):
+    async def items(self) -> Sequence[ToolItem]: ...
 
 
 def answer_data(number: int, option: int) -> str:
@@ -100,6 +107,7 @@ class Replies:
         install_replies: InstallReplyHandler | None = None,
         proposals: ExpertProposals | None = None,
         expert_turns: ExpertTurns | None = None,
+        tools: Mapping[str, ToolItems] | None = None,
     ) -> None:
         self._log = log
         self._outbox = outbox
@@ -112,6 +120,7 @@ class Replies:
         self._install_replies = install_replies
         self._proposals = proposals
         self._expert_turns = expert_turns
+        self._tools: Mapping[str, ToolItems] = {} if tools is None else tools
 
     async def handle(self, item: Inbound) -> None:
         # keep: a file outside an Expert room is ignored, even when its caption reads as a command
@@ -303,6 +312,18 @@ class Replies:
         )
 
     async def _details(self, item: Inbound, origin: ReplyOrigin) -> None:
+        if origin.signal.kind is Kind.TOOL_QUESTION:
+            reader = self._tools.get(origin.signal.project)
+            if reader is None:
+                return
+            try:
+                items = await reader.items()
+            except ToolError:
+                return
+            current = next((entry for entry in items if entry.id == origin.signal.source_id), None)
+            if current is not None:
+                self._show_details(item, origin, current.body)
+            return
         if origin.signal.escalation_id is None:
             return
         view = await self._clients[origin.signal.project].get_escalation(
@@ -310,7 +331,10 @@ class Replies:
         )
         if view is None or view.packet is None:
             return
-        if secret_form([view.packet]) is not None:
+        self._show_details(item, origin, view.packet)
+
+    def _show_details(self, item: Inbound, origin: ReplyOrigin, text: str) -> None:
+        if secret_form([text]) is not None:
             self._queue(
                 origin,
                 Message(refusal_notice(origin.number)),
@@ -318,10 +342,10 @@ class Replies:
                 key=f"details:{item.id}:refused",
             )
             return
-        for offset in range(0, len(view.packet), self._max_text):
+        for offset in range(0, len(text), self._max_text):
             self._queue(
                 origin,
-                Message(view.packet[offset : offset + self._max_text]),
+                Message(text[offset : offset + self._max_text]),
                 Purpose.NOTICE,
                 key=f"details:{item.id}:{offset}",
             )

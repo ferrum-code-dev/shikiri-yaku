@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
 from mcp.server.fastmcp import FastMCP
+from pydantic import ValidationError
 
 from shikiri_yaku import cli
 from shikiri_yaku.adapters.agents.registry import AGENTS
@@ -43,6 +44,7 @@ from shikiri_yaku.adapters.telegram_topics import (
     TopicRepair,
 )
 from shikiri_yaku.adapters.telegram_updates import TelegramUpdates
+from shikiri_yaku.adapters.tools.registry import TOOLS
 from shikiri_yaku.app.assessor import Assessor
 from shikiri_yaku.app.commands import Commands
 from shikiri_yaku.app.copy_editor import CopyEditor
@@ -84,6 +86,7 @@ from shikiri_yaku.app.stats import Measures, Stats
 from shikiri_yaku.app.status import Status
 from shikiri_yaku.app.submit import Submitter
 from shikiri_yaku.app.tool_check import ToolCheck
+from shikiri_yaku.app.tools import ToolSync
 from shikiri_yaku.domain.rule_classifier import RuleClassifier
 from shikiri_yaku.domain.signal import OPERATOR_SCOPE
 from shikiri_yaku.extensions.infrastructure.extension import infrastructure_extension
@@ -98,6 +101,8 @@ from shikiri_yaku.extensions.notice.handler import HEALTH_KEY
 from shikiri_yaku.extensions.product.extension import product_extension
 from shikiri_yaku.extensions.product.forwarder import ProductForwarder
 from shikiri_yaku.extensions.review.extension import review_extension
+from shikiri_yaku.extensions.tool.extension import QUESTION_KEY as TOOL_QUESTION_KEY
+from shikiri_yaku.extensions.tool.extension import tool_extension
 from shikiri_yaku.instance import HOST_LOCK_FILE_NAME
 from shikiri_yaku.journal import (
     JOURNAL_FILE_NAME,
@@ -130,9 +135,10 @@ from shikiri_yaku.journal.reconcile import JournalReconcile
 from shikiri_yaku.journal.replies import JournalReplies
 from shikiri_yaku.journal.stats import JournalStats
 from shikiri_yaku.journal.submits import JournalSubmits
+from shikiri_yaku.journal.tools import JournalTools
 from shikiri_yaku.journal.topics import TopicStore
 from shikiri_yaku.journal.web import JournalWeb
-from shikiri_yaku.ports import Channel, CompositionError
+from shikiri_yaku.ports import Channel, CompositionError, EscalationStatus, ToolContext, ToolError
 from shikiri_yaku.settings import (
     ADMIN_APPROVAL_EXPIRY_MIN,
     SHIKIRU_EXECUTABLE,
@@ -145,9 +151,12 @@ from shikiri_yaku.settings import (
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping, Sequence
 
+    from pydantic import BaseModel
+
     from shikiri_yaku.adapters.agents.common import AgentAdapter
     from shikiri_yaku.adapters.shikiru_mcp import Connector
     from shikiri_yaku.adapters.telegram import BotApi, FileApi
+    from shikiri_yaku.adapters.tools.registry import ToolFactory
     from shikiri_yaku.cli import Job
     from shikiri_yaku.domain.classification import Category, Classifier
     from shikiri_yaku.domain.extension import Extension, Handler
@@ -158,6 +167,7 @@ if TYPE_CHECKING:
         Clock,
         CommandRunner,
         Copies,
+        EscalationView,
         ExpertCommandRunner,
         ExpertRung,
         Forwarder,
@@ -177,6 +187,7 @@ if TYPE_CHECKING:
         SignalNumbers,
         Sketcher,
         StartLog,
+        Tool,
         WaitLog,
     )
     from shikiri_yaku.settings import Component, LadderRung, ReasonerSettings, Settings
@@ -185,7 +196,7 @@ if TYPE_CHECKING:
 REMOVED_NOTE: Final = "closed at startup: the component was removed from the config"
 # keep: a copy without buttons that the signal ends, sent before the upgrade, still gets its edit
 # keep: a notice with these prefixes still unsent when its signal has closed is never sent
-ENDING_NOTICE_PREFIXES: Final = (f"{HEALTH_KEY}:",)
+ENDING_NOTICE_PREFIXES: Final = (f"{HEALTH_KEY}:", f"{TOOL_QUESTION_KEY}:")
 REASONER_SCRATCH_DIR: Final = "reasoner-scratch"
 FALLBACK_SHELL: Final = "/bin/sh"
 
@@ -202,6 +213,7 @@ class Composition:
     channel_check: ChannelCheck
     rung_probes: Mapping[str, Callable[[], Awaitable[None]]]
     expert_probes: Mapping[str, Callable[[], Awaitable[None]]]
+    tool_probes: Mapping[str, Callable[[], Awaitable[None]]]
     expert: LadderExpert | None
     jobs: Sequence[Job]
     recover: Callable[[], None]
@@ -239,7 +251,7 @@ def build_channel(settings: Settings, journal: Database, clock: Clock, bot: BotF
         else TopicReconciler(
             topics,
             forum,
-            [component.name for component in settings.components],
+            [component.name for component in settings.components] + list(settings.tools),
             product=settings.product,
         )
     )
@@ -272,7 +284,7 @@ def build_channel(settings: Settings, journal: Database, clock: Clock, bot: BotF
     )
 
 
-def compose(  # noqa: PLR0915 -- composition wires each job
+def compose(  # noqa: C901, PLR0915 -- composition wires each job
     settings: Settings,
     directory: Path,
     *,
@@ -280,6 +292,7 @@ def compose(  # noqa: PLR0915 -- composition wires each job
     bot: BotFactory = http_bot,
     clock: Clock | None = None,
     commands: CommandRunner | None = None,
+    tool_registry: Mapping[str, ToolFactory] = TOOLS,
 ) -> Composition:
     """Build the objects of one instance; the caller closes the result.
 
@@ -290,6 +303,7 @@ def compose(  # noqa: PLR0915 -- composition wires each job
     before the journal is opened.
     """
     _check_adapters(settings)
+    validated_tools = _tool_options(settings, tool_registry)
     if settings.admin is not None:
         instance = directory.resolve()
         if any((parent / ".git").exists() for parent in (instance, *instance.parents)) or any(
@@ -315,9 +329,34 @@ def compose(  # noqa: PLR0915 -- composition wires each job
         component.name: shikiru_client(settings, component, clock, link)
         for component in settings.components
     }
+    context = ToolContext(
+        clock, {name: _OpenEscalations(client) for name, client in clients.items()}
+    )
+    tools = {
+        name: tool_registry[settings.tools[name].adapter].create(options, context)
+        for name, options in validated_tools.items()
+    }
+    tool_sources = {
+        name: ToolSync(
+            name,
+            tool,
+            JournalTools(journal),
+            HealthSource(
+                name,
+                JournalSources(CursorStore(journal, SignalStore(journal)), SignalStore(journal)),
+                clock,
+                settings.operator.link_unreachable_min,
+            ),
+            clock,
+            interval_s=settings.operator.tool_poll_s,
+            timeout_s=settings.operator.link_call_timeout_s,
+        )
+        for name, tool in tools.items()
+    }
     starts_reconciler = start_reconciler(settings, journal, clock, clients=clients)
     # keep: the reconciler waits for the links to connect; signals and sources wait for its gate
     jobs = [starts_reconciler.run]
+    jobs += [job for source in tool_sources.values() for job in (source.run, source.maintain_link)]
     jobs += [
         job
         for component in settings.components
@@ -374,6 +413,19 @@ def compose(  # noqa: PLR0915 -- composition wires each job
         notice_tasks_max=settings.handlers.notice.tasks_max,
         max_text=channel.max_text,
     )
+    if tool_sources:
+        extensions.insert(
+            -1,
+            tool_extension(
+                tool_sources,
+                SignalStore(journal),
+                outbox,
+                clock,
+                places,
+                max_text=channel.max_text,
+                label_max_chars=settings.handlers.product.button_label_max_chars,
+            ),
+        )
     # keep: copies of an older journal are marked before any signal is routed or any copy is sent
     Repairs(journal).adopt_legacy_standing(
         [copy for extension in extensions for copy in extension.legacy_copies]
@@ -560,6 +612,7 @@ def compose(  # noqa: PLR0915 -- composition wires each job
         ask=ask,
         turns=turns,
         proposals=proposals,
+        tools=tool_sources,
     )
 
     async def inbound_after_admin_recovery() -> None:
@@ -590,7 +643,9 @@ def compose(  # noqa: PLR0915 -- composition wires each job
 
     def recover() -> None:
         # keep: operator health signals belong to no component; a restart must not close them
-        SignalStore(journal).close_removed((*clients, OPERATOR_SCOPE), REMOVED_NOTE, clock.now())
+        SignalStore(journal).close_removed(
+            (*clients, *tools, OPERATOR_SCOPE), REMOVED_NOTE, clock.now()
+        )
         goal.recover()
         recover_admin(
             JournalProposals(journal, OpStore(journal), channel_name=channel.name),
@@ -612,10 +667,46 @@ def compose(  # noqa: PLR0915 -- composition wires each job
         channel_check=channel.check,
         rung_probes=rung_probes,
         expert_probes={rung.name: rung.probe for rung in expert_rungs},
+        tool_probes={name: partial(_probe_tool, tool, timeout_s) for name, tool in tools.items()},
         expert=expert,
         jobs=jobs,
         recover=recover,
     )
+
+
+class _OpenEscalations:
+    def __init__(self, client: ShikiruClient) -> None:
+        self._client = client
+
+    async def list_escalations(self) -> list[EscalationView]:
+        return [
+            view
+            for view in await self._client.list_escalations()
+            if view.escalation.status == EscalationStatus.OPEN
+        ]
+
+
+def _tool_options(settings: Settings, registry: Mapping[str, ToolFactory]) -> dict[str, BaseModel]:
+    result: dict[str, BaseModel] = {}
+    for name, tool in settings.tools.items():
+        factory = registry.get(tool.adapter)
+        if factory is None:
+            key = f"tools.{name}.adapter"
+            raise invalid_setting(key, f"unknown adapter '{tool.adapter}'")
+        try:
+            result[name] = factory.options.model_validate(tool.options, extra="forbid")
+        except ValidationError as error:
+            key = f"tools.{name}.options"
+            raise invalid_setting(key, str(error)) from error
+    return result
+
+
+async def _probe_tool(tool: Tool, timeout_s: float) -> None:
+    try:
+        async with asyncio.timeout(timeout_s):
+            await tool.probe()
+    except Exception as error:
+        raise ToolError(str(error)) from error
 
 
 def _check_adapters(settings: Settings) -> None:
@@ -973,6 +1064,7 @@ def inbound_job(
     ask: Ask | None = None,
     turns: ExpertTurns | None = None,
     proposals: ExpertProposals | None = None,
+    tools: Mapping[str, ToolSync] | None = None,
 ) -> Job:
     """Return the one poller of the PO's chat; it applies taps and replies as they arrive."""
     operator = settings.operator
@@ -1037,6 +1129,7 @@ def inbound_job(
         ),
         proposals=proposals,
         expert_turns=turns,
+        tools=tools,
     )
     health = HealthSource(OPERATOR_SCOPE, sources, clock, operator.link_unreachable_min)
     service = InboundService(
@@ -1280,7 +1373,7 @@ def _component_names(directory: Path) -> list[str]:
         settings = load_settings(directory)
     except SettingsError as error:
         raise CompositionError(str(error)) from error
-    return [component.name for component in settings.components]
+    return [component.name for component in settings.components] + list(settings.tools)
 
 
 def _change_topics(

@@ -49,6 +49,7 @@ LINK_UNREACHABLE_MIN: Final = 10
 LINK_BACKOFF_INITIAL_S: Final = 1
 LINK_BACKOFF_MAX_S: Final = 60
 LINK_CALL_TIMEOUT_S: Final = 30
+TOOL_POLL_S: Final = 5
 LINK_START_TIMEOUT_S: Final = 120
 STDERR_DRAIN_S: Final = 5
 TELEGRAM_CALL_TIMEOUT_S: Final = 30
@@ -185,6 +186,7 @@ class OperatorSettings(_FrozenModel):
     link_backoff_initial_s: PositiveInt = LINK_BACKOFF_INITIAL_S
     link_backoff_max_s: PositiveInt = LINK_BACKOFF_MAX_S
     link_call_timeout_s: PositiveInt = LINK_CALL_TIMEOUT_S
+    tool_poll_s: PositiveInt = TOOL_POLL_S
     link_start_timeout_s: PositiveInt = LINK_START_TIMEOUT_S
     telegram_call_timeout_s: PositiveInt = TELEGRAM_CALL_TIMEOUT_S
     telegram_poll_wait_s: PositiveInt = TELEGRAM_POLL_WAIT_S
@@ -288,6 +290,11 @@ class ChannelsSettings(_FrozenModel):
     telegram: TelegramSettings
 
 
+class ToolSettings(_FrozenModel):
+    adapter: Annotated[str, Field(min_length=1)]
+    options: dict[str, object] = Field(default_factory=dict)
+
+
 class Settings(_FrozenModel):
     """The whole config.toml; `telegram` is read from `[channels.telegram]`."""
 
@@ -299,6 +306,7 @@ class Settings(_FrozenModel):
     reasoner: ReasonerSettings | None = None
     expert: ExpertSettings | None = None
     admin: AdminSettings | None = None
+    tools: dict[Name, ToolSettings] = Field(default_factory=dict)
 
     @property
     def telegram(self) -> TelegramSettings:
@@ -316,6 +324,10 @@ class Settings(_FrozenModel):
             if name in names[:index]:
                 message = "'components[{index}].name' repeats the component name '{name}'"
                 raise PydanticCustomError(_RULE, message, {"index": index, "name": name})
+        for name in self.tools:
+            if name in {*names, "operator"}:  # keep: reserved scope of Operator health signals
+                message = "'tools.{name}' conflicts with a component or reserved name"
+                raise PydanticCustomError(_RULE, message, {"name": name})
         return self
 
     @model_validator(mode="after")

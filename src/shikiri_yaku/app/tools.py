@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import TYPE_CHECKING, Protocol
 
-from shikiri_yaku.ports import ToolDownError
+from shikiri_yaku.ports import ToolDownError, ToolError
+
+_LOG = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -55,6 +58,29 @@ class ToolSync:
         else:
             self._health.link_recovered()
             self._health.source_recovered("tool")
+
+    async def items(self) -> Sequence[ToolItem]:
+        """Read the current list under the same lock as synchronization."""
+        try:
+            async with self.lock, asyncio.timeout(self._timeout_s):
+                return await self._tool.items()
+        except ToolError:
+            raise
+        except TimeoutError as error:
+            message = "tool read timed out"
+            raise ToolDownError(message) from error
+        except Exception as error:
+            raise ToolError(str(error)) from error
+
+    async def maintain_link(self) -> None:
+        """Supervise the adapter's link without letting it end the Operator."""
+        while True:
+            try:
+                async with asyncio.timeout(self._timeout_s):
+                    await self._tool.run()
+            except Exception as error:  # noqa: BLE001 -- a faulty adapter cannot end the Operator
+                _LOG.warning("Tool %s link stopped: %s", self._name, type(error).__name__)
+            await self._clock.sleep(self._interval_s)
 
     async def run(self) -> None:
         """Keep polling until cancelled."""
