@@ -728,3 +728,7 @@ and their § numbers refer to the design before the R6 and R7 rewrites.
   - [x] E47. A command no longer fails on macOS when its process group has just exited
   - [x] E48. Check the Shikiru contract every day at 01:00 UTC
   - [x] E49. The daily contract check runs only after a Shikiru release
+
+## Planned work: tools
+
+- [x] T-204. Add the tool port, configuration, synchronization and presentation.

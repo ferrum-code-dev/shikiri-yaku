@@ -20,6 +20,8 @@ class Kind(StrEnum):
     TASK_DONE = "task_done"
     PR_REVIEW = "pr_review"
     HEALTH = "health"
+    TOOL_QUESTION = "tool_question"
+    TOOL_NOTICE = "tool_notice"
 
 
 @dataclass(frozen=True, slots=True)

@@ -108,7 +108,23 @@ To enable the Reasoner, add a `[reasoner]` table. See [Reasoner settings](docs/r
 To add Expert agents, set the optional `[expert]` table. Telegram needs a forum group to open an
 Expert conversation. See [Expert settings](docs/reference.md#expert).
 
-Every key and default is in the [reference](docs/reference.md#configuration).
+External tools can be configured by name with an adapter and its options:
+
+```toml
+[tools.example-mac]
+adapter = "example"
+
+[tools.example-mac.options]
+
+[operator]
+tool_poll_s = 5
+```
+
+Tool names follow the component naming rules and cannot duplicate a component or be `operator`.
+Each adapter defines its own options. No tool adapter ships yet, so the example adapter is not
+available in this build. Configured tools are checked by `doctor` and get their own forum topics.
+
+The other configuration keys and defaults are in the [reference](docs/reference.md#configuration).
 
 ## Telegram
 

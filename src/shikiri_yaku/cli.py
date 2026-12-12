@@ -51,6 +51,7 @@ from shikiri_yaku.ports import (
     ReasonerError,
     ShikiruError,
     ShikiruLinkDownError,
+    ToolError,
 )
 from shikiri_yaku.service import (
     NOT_INSTALLED,
@@ -598,11 +599,15 @@ def _composed_checks(settings: Settings, directory: Path, compose: Compose) -> l
             _Check(f"expert {name}", _probe_problem(probe))
             for name, probe in getattr(composition, "expert_probes", {}).items()
         ]
+        tools = [
+            _Check(f"tool {name}", _probe_problem(probe))
+            for name, probe in getattr(composition, "tool_probes", {}).items()
+        ]
         channel = _Check("channel", _probe_problem(composition.channel_check.verify))
     finally:
         composition.close()
     reported = [_Check(line.name, line.detail, line.status) for line in channel_lines]
-    return [*reported, *links, *rungs, *experts, channel, _Check("journal")]
+    return [*reported, *links, *rungs, *experts, *tools, channel, _Check("journal")]
 
 
 def _verify_channel(channel_check: ChannelCheck) -> None:
@@ -619,7 +624,7 @@ def _probe_problem(probe: Callable[[], Awaitable[None]]) -> str | None:
     with redirect_stderr(diagnostics):
         try:
             asyncio.run(probe())
-        except (ShikiruError, ChannelError, ReasonerError, ExpertError) as error:
+        except (ShikiruError, ChannelError, ReasonerError, ExpertError, ToolError) as error:
             return _problem(error, diagnostics.getvalue())
     return None
 

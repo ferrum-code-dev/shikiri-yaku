@@ -156,7 +156,15 @@ __all__ = [
     "SubmitPayload",
     "SubmitStatus",
     "TaskDetail",
+    "TaskRequest",
     "TaskStatus",
+    "Tool",
+    "ToolChoice",
+    "ToolContext",
+    "ToolDownError",
+    "ToolError",
+    "ToolItem",
+    "ToolRefusedError",
     "Unsettled",
     "UnsettledStart",
     "WaitAttempt",
@@ -331,6 +339,69 @@ class DoctorCheck(_ShikiruPayload):
 
 class DoctorReport(_ShikiruPayload):
     checks: list[DoctorCheck]
+
+
+@dataclass(frozen=True, slots=True)
+class TaskRequest:
+    component: str
+    request: str
+
+
+@dataclass(frozen=True, slots=True)
+class ToolChoice:
+    key: str
+    label: str
+    consequences: str = ""
+    recommended: bool = False
+    needs_text: bool = False
+    confirm: bool = False
+    task: TaskRequest | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ToolItem:
+    id: str
+    title: str
+    body: str
+    choices: tuple[ToolChoice, ...] = ()
+
+
+class Tool(Protocol):
+    async def run(self) -> None: ...
+
+    async def probe(self) -> None: ...
+
+    async def items(self) -> Sequence[ToolItem]: ...
+
+    async def act(self, item_id: str, choice: str, text: str | None, delivery_id: str) -> str:
+        del item_id, choice, text, delivery_id
+        raise NotImplementedError
+
+    async def command(self, text: str, delivery_id: str) -> str:
+        del text, delivery_id
+        raise NotImplementedError
+
+
+class OpenEscalations(Protocol):
+    async def list_escalations(self) -> list[EscalationView]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ToolContext:
+    clock: Clock
+    components: Mapping[str, OpenEscalations]
+
+
+class ToolError(Exception):
+    """A tool call failed."""
+
+
+class ToolDownError(ToolError):
+    """The tool is unreachable and nothing was sent."""
+
+
+class ToolRefusedError(ToolError):
+    """The tool refused the request; the exception text gives its reason."""
 
 
 class ShikiruClient(Protocol):
