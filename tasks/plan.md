@@ -4038,3 +4038,19 @@ Acceptance criteria:
   open, and arbitrary exceptions or hangs not stopping the Operator.
 - An unknown adapter or invalid tool name stops startup with the key named.
 - Document the configuration and that no tool adapter ships yet; `uv run poe check` passes.
+
+## T-205: Tools, part 2 of 2
+
+Implement tool answers and commands, including confirmation, task submission, journaled
+operations and recovery. Share the tool sync lock and synchronize after each act or command.
+Add tool support to status, details, pending and help, and document the chat commands.
+
+Acceptance criteria:
+
+- Without `[tools]`, behavior is unchanged and existing tests keep their expectations; report
+  any expectation that must change and why.
+- Fake-tool tests cover every act result, a crash after issue, double tap, Confirm, reply answer,
+  task choice including unknown submission and restart, command outcomes, and pending re-showing
+  an open question.
+- A task choice uses the existing submit path and is never submitted twice.
+- `uv run poe check` passes.
