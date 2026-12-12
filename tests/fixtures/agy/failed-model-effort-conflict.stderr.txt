@@ -1,0 +1,1 @@
+error: invalid model selection (--model "gemini-4-neon-medium" --effort "low"): --model gemini-4-neon-medium conflicts with --effort=low

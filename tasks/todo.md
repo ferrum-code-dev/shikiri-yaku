@@ -4,7 +4,7 @@
 
 ### G1
 
-- [ ] G1. Probe `agy` CLI (1.5.28+) in isolated temp directories and capture redacted fixtures under `tests/fixtures/agy/`.
+- [x] G1. Probe `agy` CLI (1.5.28+) in isolated temp directories and capture redacted fixtures under `tests/fixtures/agy/`.
 
 ## Acceptance criteria
 - Redacted fixtures and `tests/fixtures/agy/README.md` are committed under `tests/fixtures/agy/`, recording the tested `agy` version, date, redactions, exact verified flags/settings, session-storage location, and explicit pass/fail verdicts for both the Reasoner safety gate and the Expert safety/MCP gate.
