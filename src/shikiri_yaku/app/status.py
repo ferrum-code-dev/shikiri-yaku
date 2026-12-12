@@ -5,11 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, timedelta
 from enum import StrEnum
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Protocol
 
 from shikiri_yaku.app.open_command import approval_option, install_is_pending
 from shikiri_yaku.domain.outbound import moment_text
-from shikiri_yaku.ports import EscalationStatus, EventKinds, ShikiruError, TaskStatus
+from shikiri_yaku.ports import EscalationStatus, EventKinds, ShikiruError, TaskStatus, ToolError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         QuotaWindow,
         ShikiruClient,
         ShikiruTask,
+        ToolItem,
     )
 
 # keep: Shikiru reports quota use from 0 to 100; 100 means the quota is exhausted
@@ -53,6 +54,10 @@ _ENGINE_TEXT: Final = {
     Engine.NEVER_STARTED: "🆕 never started",
 }
 _UNREACHABLE_TEXT: Final = "📡 cannot reach Shikiru"
+
+
+class ToolItems(Protocol):
+    async def items(self) -> Sequence[ToolItem]: ...
 
 
 def _no_quotas() -> dict[str, list[QuotaWindow]]:
@@ -107,12 +112,14 @@ class Status:
         open_log: OpenLog,
         *,
         approval_expiry_h: int | None = None,
+        tools: Mapping[str, ToolItems] | None = None,
     ) -> None:
         self._clients = clients
         self._lifecycles = lifecycles
         self._clock = clock
         self._open_log = open_log
         self._approval_expiry_h = approval_expiry_h
+        self._tools: Mapping[str, ToolItems] = {} if tools is None else tools
 
     async def components(self, component: str | None = None) -> list[ComponentStatus]:
         """Return each component's status, or only the named component's."""
@@ -125,13 +132,29 @@ class Status:
     async def report(self, component: str | None = None) -> str:
         """Report one line per component, those that need attention first."""
         ordered = sorted(await self.components(component), key=lambda one: _RANK[one.marker])
-        return "\n".join([*(_line(one) for one in ordered), _HINT])
+        tools = await self._tool_lines(component)
+        return "\n".join([*(_line(one) for one in ordered), *tools, _HINT])
 
     async def details(self, component: str | None = None) -> str:
         """Report every component in full: all tasks, each quota and why one is down."""
         now = self._clock.now()
         ordered = sorted(await self.components(component), key=lambda one: _RANK[one.marker])
-        return "\n\n".join(_detail(one, now) for one in ordered)
+        tools = await self._tool_lines(component)
+        return "\n\n".join([*(_detail(one, now) for one in ordered), *tools])
+
+    async def _tool_lines(self, component: str | None) -> list[str]:
+        lines: list[str] = []
+        for name, tool in self._tools.items():
+            if component is not None and component != name:
+                continue
+            try:
+                items = await tool.items()
+            except ToolError:
+                lines.append(f"🔴 {name}: unreachable")
+            else:
+                count = sum(bool(item.choices) for item in items)
+                lines.append(f"{name}: {count} open questions")
+        return lines
 
     async def _component(
         self,

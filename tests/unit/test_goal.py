@@ -83,6 +83,7 @@ class _Submit:
             places=TelegramPlaces(self.topics, owners=(1001,), group_id=GROUP, reconciler=None),
             shared_chat=shared_group,
             max_text=MESSAGE_TEXT_LIMIT,
+            tool_names=("desk",),
         )
 
     def send(self, text: str, update: int = 1, chat: int = 1001, thread: int | None = None) -> None:
@@ -236,6 +237,14 @@ def test_a_submit_in_a_component_topic_is_submitted_to_that_component_in_that_to
 ) -> None:
     submit.topics.save("api", TOPIC, TOPIC_OPEN)
     submit.send("/submit Add the export", chat=GROUP, thread=TOPIC)
+    [pending] = submit.outbox.pending()
+    assert pending.place == telegram_place(GROUP, TOPIC)
+    assert submit.client.requests == ["Add the export"]
+
+
+def test_a_submit_in_a_tool_topic_names_the_component(submit: _Submit) -> None:
+    submit.topics.save("desk", TOPIC, TOPIC_OPEN)
+    submit.send("/submit api Add the export", chat=GROUP, thread=TOPIC)
     [pending] = submit.outbox.pending()
     assert pending.place == telegram_place(GROUP, TOPIC)
     assert submit.client.requests == ["Add the export"]

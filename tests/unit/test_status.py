@@ -20,6 +20,9 @@ from shikiri_yaku.ports import (
     QuotaWindow,
     ShikiruLinkDownError,
     ShikiruTask,
+    ToolChoice,
+    ToolError,
+    ToolItem,
 )
 
 if TYPE_CHECKING:
@@ -163,6 +166,37 @@ def _status(
 
 def _components(database: Database, clients: dict[str, _Client]) -> list[ComponentStatus]:
     return asyncio.run(_status(database, clients).components())
+
+
+def test_tool_status_counts_questions_and_scopes_the_view(database: Database) -> None:
+    class Tool:
+        async def items(self) -> list[ToolItem]:
+            return [
+                ToolItem("q", "Question", "", (ToolChoice("yes", "Yes"),)),
+                ToolItem("n", "Notice", ""),
+            ]
+
+    class Down:
+        async def items(self) -> list[ToolItem]:
+            message = "offline"
+            raise ToolError(message)
+
+    signals = SignalStore(database)
+    sources = JournalSources(CursorStore(database, signals), signals)
+    status = Status(
+        {"api": cast("ShikiruClient", _Client())},
+        sources,
+        _Clock(),
+        JournalOpen(database, signals),
+        tools={"desk": Tool(), "offline": Down()},
+    )
+    report = asyncio.run(status.report())
+    assert "desk: 1 open questions" in report
+    assert "offline: unreachable" in report
+    scoped = asyncio.run(status.details("desk"))
+    assert "desk: 1 open questions" in scoped
+    assert "api" not in scoped
+    assert "offline" not in scoped
 
 
 @pytest.mark.parametrize(

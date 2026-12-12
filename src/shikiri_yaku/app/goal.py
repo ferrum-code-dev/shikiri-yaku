@@ -17,7 +17,7 @@ from shikiri_yaku.ports import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
     from shikiri_yaku.app.submit import Submitter
     from shikiri_yaku.domain.inbound import Inbound
@@ -53,6 +53,7 @@ class GoalCommand:
         places: Places,
         max_text: int,
         shared_chat: bool = False,
+        tool_names: Collection[str] = (),
     ) -> None:
         self._submitter = submitter
         self._log = log
@@ -62,6 +63,7 @@ class GoalCommand:
         self._places = places
         self._max_text = max_text
         self._shared_chat = shared_chat
+        self._tool_names = tool_names
 
     async def handle(self, item: Inbound) -> None:
         component, request = self._parse(item)
@@ -110,7 +112,7 @@ class GoalCommand:
         the text is `/submit <component> <request>`.
         """
         implied = self._places.component_of(item.place)
-        if implied is not None:
+        if implied is not None and implied not in self._tool_names:
             words = (item.text or "").split(maxsplit=1)
             return implied, words[1] if len(words) == _IMPLIED_WORDS else None
         words = (item.text or "").split(maxsplit=_WORDS - 1)

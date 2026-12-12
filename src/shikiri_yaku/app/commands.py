@@ -8,6 +8,8 @@ from shikiri_yaku.app.command_reply import queue_command_reply
 from shikiri_yaku.domain.outbound import fit
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from shikiri_yaku.app.expert import Ask
     from shikiri_yaku.app.goal import GoalCommand
     from shikiri_yaku.app.open_command import OpenCommand
@@ -66,6 +68,7 @@ class Commands:
         name_max_chars: int,
         shared: SharedChat | None = None,
         ask: Ask | None = None,
+        tool_names: Collection[str] = (),
     ) -> None:
         self._outbox = outbox
         self._clock = clock
@@ -77,6 +80,7 @@ class Commands:
         self._name_max_chars = name_max_chars
         self._shared = shared
         self._ask = ask
+        self._tool_names = tool_names
 
     async def handle(self, item: Inbound) -> None:
         command = item.command
@@ -91,7 +95,7 @@ class Commands:
             if shared is not None and name == _ADMIN and not self._ask.is_admin(item.sender):
                 return
             if shared is None or not shared.is_main(place) or await shared.addressed(command.word):
-                await self._ask.handle(item, component)
+                await self._ask.handle(item, None if component in self._tool_names else component)
             elif command.instance is None:
                 await self._ask.offer(item)
             return

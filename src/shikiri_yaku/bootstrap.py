@@ -149,7 +149,7 @@ from shikiri_yaku.settings import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping, Sequence
+    from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 
     from pydantic import BaseModel
 
@@ -596,6 +596,7 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
         channel=channel.name,
         max_text=channel.max_text,
         shared_chat=channel.shared is not None,
+        tool_names=settings.tools.keys(),
     )
     inbound = inbound_job(
         settings,
@@ -1100,6 +1101,7 @@ def inbound_job(
             clock,
             open_log,
             approval_expiry_h=settings.handlers.infrastructure.approval_expiry_h,
+            tools=tools,
         ),
         opened,
         goal,
@@ -1108,6 +1110,7 @@ def inbound_job(
         name_max_chars=operator.command_name_max_chars,
         shared=channel.shared,
         ask=ask,
+        tool_names=() if tools is None else tools.keys(),
     )
     replies = Replies(
         JournalReplies(journal, signals, OpStore(journal), channel_name=channel.name),
@@ -1162,6 +1165,7 @@ def goal_command(
     channel: str,
     max_text: int,
     shared_chat: bool = False,
+    tool_names: Collection[str] = (),
 ) -> GoalCommand:
     """Return the /submit command, which journals its submits and replies."""
     submitter = Submitter(
@@ -1177,6 +1181,7 @@ def goal_command(
         places=places,
         max_text=max_text,
         shared_chat=shared_chat,
+        tool_names=tool_names,
     )
 
 
