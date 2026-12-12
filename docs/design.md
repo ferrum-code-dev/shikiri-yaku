@@ -17,11 +17,13 @@ The first release has four handlers:
 
 The Operator also answers the PO's own questions about the product. The **Expert** is a read-only agent the PO talks to in the chat: it reads the repositories of the components, looks things up on the web within what the PO has granted, and answers at product level. When an idea needs work, it proposes one task per component, and the PO submits them with one tap. The Expert removes the planning a PO would otherwise do by hand before a goal that spans several components. In admin mode, which the PO opts into, the Expert may also propose one shell command that a listed admin can approve and the Operator then runs ([Admin mode](#admin-mode)).
 
+Other systems that ask the PO questions can be added as **tools**, each an adapter behind one port ([Tools](#tools)). Without a configured tool nothing of this exists.
+
 The Operator exists to remove idle time: work waiting for a person who is not watching, and problems a person would have fixed with one command. The `stats` command prints the figures of the journal that show it.
 
 ## Principles
 
-1. **Shikiru is the source of truth.** Tasks, escalations, their state and history live in Shikiru and are read and changed through its MCP server only (plus the `start` and `doctor` commands of its CLI). The Operator keeps no copy of the backlog and never touches Shikiru's database.
+1. **Shikiru is the source of truth.** Tasks, escalations, their state and history live in Shikiru and are read and changed through its MCP server only (plus the `start` and `doctor` commands of its CLI). The Operator keeps no copy of the backlog and never touches Shikiru's database. A tool is likewise the source of truth for its own questions and results ([Tools](#tools)).
 2. **A small fixed core, growth by extension.** Watching, sorting, routing, replying and journaling are the core. Categories, handlers, actions, Reasoner jobs and channels are extensions, wired in one place.
 3. **Every route ends at the PO.** An unknown signal, an unsure classification, a failed or exhausted handler, or a model that is down all mean *forward to the PO*. Nothing is dropped, and a new extension can never do worse than plain forwarding.
 4. **Agents propose, code acts.** The Reasoner may look things up with read-only tools but cannot change anything, and returns typed data. Outside admin mode, code validates it, builds every host command from fixed recipes, and runs only what the PO has approved; a model never writes a shell command there. The one deliberate, opt-in exception is admin mode: the read-only Expert may propose command text, which runs only when a listed admin approves that exact text ([Admin mode](#admin-mode)). The Expert otherwise follows the same rule: it reads and proposes, and code submits the tasks the PO approved.
@@ -82,21 +84,22 @@ One Operator instance serves one product, with its own instance directory, `jour
 | **Outbox** (`journal/outbox.py`, `app/outbox_sender.py`) | Stores every message before it is sent and delivers it through the Channel | No |
 | **Replies** (`app/replies.py`, `app/inbound_service.py`) | Applies taps, replies and commands through the message they belong to: Shikiru commands, install approvals, goals, and the buttons of Expert answers and web grants | No |
 | **Reconcilers** (`app/reconciler.py`, `install_reconciler.py`, `start_reconciler.py`) | Settle the effects a restart left uncertain, by observing Shikiru and the host ([Restarts and recovery](#restarts-and-recovery)) | No |
+| **Tools** (`app/tools.py`, `extensions/tool/`, `adapters/tools/`) | Reads each tool's open items, shows them and applies the PO's answers and commands ([Tools](#tools)) | No |
 | **Journal** (`journal/`) | SQLite store ([Journal](#journal)) | No |
 
 **Dependencies** point inward: `domain` imports nothing else of the project, `app` and `extensions` import `domain` and `ports`, adapters implement ports, and only `bootstrap.py` builds concrete objects. The import-linter contracts in `pyproject.toml` enforce this. Every class receives its dependencies through its constructor, so tests replace them with fakes.
 
 ### Composition and extension registration
 
-`bootstrap.compose()` is the composition root. It reads the settings and builds one Shikiru client per component, the Reasoner if one is configured, the Expert if `[expert]` is set, the journal, the Channel and Outbox, and the classifier, Router, Dispatcher, Scheduler, inbound poller and reconcilers. It returns the jobs to serve and a `recover()` step that runs before serving.
+`bootstrap.compose()` is the composition root. It reads the settings and builds one Shikiru client per component, one adapter per configured tool, the Reasoner if one is configured, the Expert if `[expert]` is set, the journal, the Channel and Outbox, and the classifier, Router, Dispatcher, Scheduler, inbound poller and reconcilers. It returns the jobs to serve and a `recover()` step that runs before serving.
 
-An **extension** is one folder under `extensions/` (`infrastructure/`, `review/`, `notice/`, `product/`) with its rules, its handler and the handler's actions. `registered_extensions()` lists them in classification order: infrastructure, review, notice, then product, whose catch-all rule comes last. The Router's handler table is built from the same list. Rules are checked in that order and the first match wins; startup fails if two extensions claim the same reason.
+An **extension** is one folder under `extensions/` (`infrastructure/`, `review/`, `notice/`, `tool/`, `product/`) with its rules, its handler and the handler's actions. `registered_extensions()` lists them in classification order: infrastructure, review, notice, tool, then product, whose catch-all rule comes last. The Router's handler table is built from the same list. Rules are checked in that order and the first match wins; startup fails if two extensions claim the same reason.
 
 A new category, handler, action, source, Reasoner job, classifier or channel is written and registered in `bootstrap.py`. The Router, the classifier and the journal never switch on a specific category or kind.
 
 ## Signals and sources
 
-A **signal** is one thing that may need attention. All signals have the same shape, so classification and routing do not care where they came from: a stable `id`, the `project`, the `task_id` and `escalation_id` when known, a `kind` (`escalation`, `engine_down`, `engine_fault`, `task_done`, `pr_review` or `health`), the `reason` (Shikiru's escalation reason, or the stop reason of an engine) and a `text` for the message.
+A **signal** is one thing that may need attention. All signals have the same shape, so classification and routing do not care where they came from: a stable `id`, the `project`, the `task_id` and `escalation_id` when known, a `kind` (`escalation`, `engine_down`, `engine_fault`, `task_done`, `pr_review`, `health`, `tool_question` or `tool_notice`), the `reason` (Shikiru's escalation reason, or the stop reason of an engine) and a `text` for the message.
 
 **Identity.** The id has the pattern `<project>:<kind>:<source id>`, where the source id comes from the escalation, the event or, for `health`, the failure and its start. It is the same after a restart, so duplicates are impossible.
 
@@ -108,11 +111,13 @@ A **signal** is one thing that may need attention. All signals have the same sha
 
 **Health.** The Operator's own problems are signals too: a project's MCP link that stays unreachable for `link_unreachable_min`, and the Reasoner when its whole ladder fails ([Reasoner](#reasoner)). A `health` signal opens once on the failure, closes on recovery, and is not repeated while it stays open.
 
+**Tools.** Each configured tool raises `tool_question` and `tool_notice` signals from the items it lists. Their `project` is the tool's name and their source id the item id ([Tools](#tools)).
+
 PO messages are not signals. They go through the [PO channel](#po-channel).
 
 ## Classification
 
-A **category** names who should deal with a signal. Categories are an open set; the first release has four:
+A **category** names who should deal with a signal. Categories are an open set; there are five:
 
 | Category | Meaning | Handler |
 |---|---|---|
@@ -120,6 +125,7 @@ A **category** names who should deal with a signal. Categories are an open set; 
 | `infrastructure` | A problem of the machine, the agents or the workflow that code may fix | Infrastructure |
 | `review` | Work waits for the PO's review | Review |
 | `notice` | Information, nothing to decide | Notice |
+| `tool` | A question or a result of a tool | Tool |
 
 **The Classifier is an interface:** `async classify(signal) → Classification(category, source, note)`. The first implementation, `RuleClassifier`, applies the rules that the registered extensions contribute, in registration order. A decision model can replace or precede it later by changing only the composition root.
 
@@ -208,6 +214,116 @@ Shikiru's pull-request integration mode opens a pull request for a finished task
 
 The infrastructure handler sends its own messages when it acts (a quota wait and its time, an engine restart) through the same Channel.
 
+## Tools
+
+A **tool** is an external system that asks the PO questions, reports results and takes commands. It is an adapter behind one port, as a channel or an agent is. The adapter only translates. The core does everything that must be correct: showing, buttons, confirmation, journaling, applying once, reminders, `/pending`, `/status`, health and restarts. Shikiru is not a tool and keeps its own path.
+
+Adding a tool is one module under `adapters/tools/`, one line in its registry and one config table. The core names no tool.
+
+### Configuration
+
+```toml
+[tools.example-mac]
+adapter = "example"
+
+[tools.example-mac.options]      # validated by the adapter, extra="forbid"
+```
+
+The table key is the tool's name. It follows the component name pattern and is neither a component name nor `operator`. An unknown adapter or invalid options stop start-up with the key named. In a shared group, tool names differ between instances, as component names do. `operator.tool_poll_s` (default 5) sets how often each tool is read. Start-up does not wait for a tool to be reachable. Without `[tools]` there is no tool job, topic, command, help line or status line.
+
+### Port
+
+```python
+@dataclass(frozen=True, slots=True)
+class TaskRequest:            # a Shikiru task the tool proposes
+    component: str
+    request: str
+
+@dataclass(frozen=True, slots=True)
+class ToolChoice:
+    key: str
+    label: str
+    consequences: str = ""
+    recommended: bool = False
+    needs_text: bool = False  # the PO types the answer
+    confirm: bool = False     # asks Confirm first
+    task: TaskRequest | None = None
+
+@dataclass(frozen=True, slots=True)
+class ToolItem:
+    id: str
+    title: str
+    body: str
+    choices: tuple[ToolChoice, ...] = ()   # none: a notice
+
+class Tool(Protocol):
+    async def run(self) -> None: ...       # keeps its link
+    async def probe(self) -> None: ...     # doctor
+    async def items(self) -> Sequence[ToolItem]: ...
+    async def act(self, item_id: str, choice: str, text: str | None, delivery_id: str) -> str: ...
+    async def command(self, text: str, delivery_id: str) -> str: ...
+```
+
+`act` and `command` return the tool's acknowledgement. Errors are `ToolError`; `ToolDownError`, a kind of it, raised only when nothing was sent; and `ToolRefusedError`, a kind of it, carrying the tool's reason. A factory gets the validated options and a `ToolContext`: the clock and a read-only view of each component's open Shikiru escalations.
+
+**Adapter contract.**
+
+1. `items()` returns every open question and every notice the tool still remembers, or raises. It never returns a partial list.
+2. An item id is never reused, and the content and choices of an id never change. A changed question has a new id. This is what stops an old button from answering a newer question.
+3. A notice stays listed for at least several poll intervals.
+4. A successful `act` ends the item. A follow-up question is a new item.
+5. `act` and `command` return on acknowledgement and never wait for long work. Its result arrives later as an item.
+6. `act` on an item that is no longer open raises `ToolRefusedError`.
+7. At most one choice of an item has `needs_text`, and such a choice has neither `confirm` nor `task`.
+
+The core bounds every call with `link_call_timeout_s` and treats any other exception as `ToolError`, so a faulty adapter cannot stop the Operator.
+
+### Items and messages
+
+Every `tool_poll_s`, and after each `act` and `command`, one sync per tool reads `items()` and records in one transaction each new item as a signal (a known id changes nothing) and closes each open `tool_question` whose id is not listed, with the line "Closed in <tool>". Sync, `act` and `command` of one tool hold one lock, so an older list never closes a newer question. The first sync of a tool shows its open questions and records its notices as closed: history is not replayed. A `cursors` row keyed `tool:<name>` marks it; `:` cannot occur in a component name.
+
+The signal's text is the title and body. Choices are not stored: the handler and every later step read the item from the tool again, which rule 2 makes safe.
+
+| Item | Message | Signal |
+|---|---|---|
+| Question | Heading `S41 · <tool>`, title, body, choices with their consequences and the recommended one; one button per choice, carrying the signal number and the position of the choice | forwarded |
+| Notice | Heading and text, in parts if long | closed |
+
+A body too long for one message is cut and gets *Details*, which sends it in parts. A question gets reminders and the final edit as an escalation's question does. A failed handler forwards the stored text as information with *Stop reminders*, without choices; the question stays open and `/pending` shows it again with them.
+
+### Answers
+
+A tap on a choice or on *Details*, and a reply, on the message of a `tool_question` go to the tool path; *Stop reminders* works as for any signal. A reply is the answer of the choice with `needs_text`; an item without one answers "S41 · Choose a button."
+
+1. The signal is open and the item still listed. Otherwise: "S41 · No longer open."
+2. A tap on a `needs_text` choice asks for a reply.
+3. A choice with `confirm` or `task` asks for Confirm. For a task the message shows the component and the whole request.
+4. An op of kind `tool` is journaled as `intended` with a new delivery id, moved to `issued`, and `act` is called.
+
+| Result of `act` | Op | Signal | The PO is told |
+|---|---|---|---|
+| Returns | confirmed | resolved, "Resolved: <label> at T" | the acknowledgement |
+| `ToolRefusedError` | failed | stays open | the reason |
+| `ToolDownError` | failed | stays open | not sent, tap again |
+| Any other failure | unknown | stays open | outcome unknown, check the tool |
+| A replay finds the op `issued` after a crash | unknown | stays open | outcome unknown, check the tool |
+
+The Operator never sends an unknown `act` again. A new tap is a new decision: if the first one applied, the item is gone or `act` refuses.
+
+**A choice with `task`** does not call `act`. After Confirm, the task goes to that component as `/submit` sends one: journaled, sent once, with *Submit again* when the outcome is unknown. The signal is resolved when that submit is `confirmed` or `unknown`, also when a restart settles it, so the item cannot submit twice; a `failed` submit leaves it open. A second tap while a submit of the item is `issued`, `confirmed` or `unknown` submits nothing. A component the instance does not have, or a request that holds a secret, is refused.
+
+### Commands and places
+
+Each tool has a topic, handled like a component topic: start-up creates it, `telegram adopt` and `forget` accept the tool's name, and removing the tool from the config closes its topic and its signals.
+
+Plain text in a tool's topic is sent as `command`. Elsewhere `/tool <name> <text>` does the same. A missing or unknown name gets the usage reply, or no reply in a shared group, as `/submit` does. A command is journaled like an `act`, with the same outcomes, and its reply is the returned text.
+
+In a tool's topic `/status`, `/details` and `/pending` cover that tool, and `/submit`, `/expert` and `/admin` behave as in General. `/status` adds one line per tool: the number of open questions, or unreachable. `/pending` shows each open tool question that is still listed again, and names a tool that did not answer. It does not repeat Confirm messages: tapping the choice asks again. `/help` lists `/tool` only when a tool is configured.
+
+A conversation with a tool needs nothing more: the PO writes in its topic, and each answer that wants a reply is a question with a `needs_text` choice.
+
+**Health.** A tool that stays unreachable for `link_unreachable_min` raises a `health` signal in its topic; any other failure of `items()` raises one at once. `doctor` calls `probe()`.
+
 ## PO channel
 
 **Channel contract.** A channel is one chat platform. `bootstrap.py` builds it as one `Channel` object of small parts, and the core uses nothing else of it.
@@ -241,7 +357,7 @@ A part is optional only when this document says what the Operator does without i
 * **Answers apply once.** Replies are matched by the message they reply to; an approval message accepts only its buttons. Shikiru rejects a resolution for an escalation that is no longer open, so "first answer wins" is Shikiru's guarantee; the Operator tells the later answer "Already resolved: B at 12:03" from its own journal. After resolving, every copy of the message is edited to its final state and its buttons are removed.
 * **Forum topics.** With `channels.telegram.group_id` set, the group is a forum and signals go to its topics. One topic per component carries every signal of that component; the built-in General topic carries the Operator's own health, and a component's signals never go to General. Expert topics are a second kind of topic beside component topics: deleting one needs the bot right `can_delete_messages` (taken from the Bot API reference, to be confirmed on the first real call), and start-up checks that right when `[expert]` is set. Start-up creates the missing component topics and closes those of removed components, deciding from its own journal alone, because the Bot API cannot list a forum's topics. A topic made by hand is not adopted automatically, and an uncertain component topic creation stops start-up until `telegram adopt` or `telegram forget` repairs it ([README](../README.md#telegram-topic-recovery)). Only owners are served, whatever other members the group holds. **Shared group.** Several instances may share one group, each with its own bot and its own components; two instances never share a bot, because a bot's updates can be read by one process only. With `shared_group = true`, a bot that is also a member of the group does not fail the start-up member check, a command sent in a topic that is not one of this instance's component or Expert topics is ignored without a reply, and `/submit` naming a component this instance does not have gets no reply. `/help`, `/status` and `/pending` in General are answered by every instance, each for its own components. Without `shared_group`, those cases get the usage reply as before.
 
-**Commands.** `/status`, `/details`, `/pending`, `/submit` and `/help` are documented in the [README](../README.md#chat-commands). `/expert` opens an Expert conversation; the commands inside an Expert topic are in [Expert](#expert). In a shared group, an unaddressed `/expert` in General receives one reply from each instance with an Expert configured. Each reply has one button labelled `/expert@<bot_name>`; tapping it sends the question to that instance's Expert and changes that reply into the usual button opening the new conversation's topic. Addressing `/expert` to a bot opens that bot's conversation directly. A duplicate command or tap, including after a restart, does not create a second conversation or run the turn twice. The selection and the edit are journaled, and only owners can select an Expert. `/submit` is journaled before it is sent, identified by the Telegram update id, so a duplicate delivery cannot submit twice. After a crash, a goal whose acknowledgement was not recorded is never resubmitted; the PO is asked to check first.
+**Commands.** `/status`, `/details`, `/pending`, `/submit`, `/tool` and `/help` are documented in the [README](../README.md#chat-commands). `/expert` opens an Expert conversation; the commands inside an Expert topic are in [Expert](#expert). In a shared group, an unaddressed `/expert` in General receives one reply from each instance with an Expert configured. Each reply has one button labelled `/expert@<bot_name>`; tapping it sends the question to that instance's Expert and changes that reply into the usual button opening the new conversation's topic. Addressing `/expert` to a bot opens that bot's conversation directly. A duplicate command or tap, including after a restart, does not create a second conversation or run the turn twice. The selection and the edit are journaled, and only owners can select an Expert. `/submit` is journaled before it is sent, identified by the Telegram update id, so a duplicate delivery cannot submit twice. After a crash, a goal whose acknowledgement was not recorded is never resubmitted; the PO is asked to check first.
 
 **Secrets never travel through chat.** A message that carries a secret is refused and its body is never kept; where the platform allows, the message is deleted.
 
@@ -352,10 +468,10 @@ One SQLite file (WAL), written only by the Operator. Its schema is created and c
 
 | Table | Contents | Why it must survive a restart |
 |---|---|---|
-| `cursors` | Per project: last event id, last lifecycle event, and the id of the last respected clean stop | Resume without losing or replaying events; the liveness rule |
+| `cursors` | Per project: last event id, last lifecycle event, and the id of the last respected clean stop. Per tool: that its first sync is done | Resume without losing or replaying events; the liveness rule |
 | `signals` | Id and number, project, kind, reason, text, category and who set it (rule or Reasoner, with its verdict and timing), handler, state, notes, wake-up time | Deferred work, no double handling, misroute review |
 | `messages` | The outbox and every message sent: signal or Expert conversation, channel, place, platform message id, purpose (`question`, `approval`, `notice` or `expert`), notice key, delivery state, body | Edits, reminders, duplicates recognized |
-| `ops` | Every effect: kind (`resolve`, `start`, `submit`, `install`, `wait`, `admin`), identity or Telegram update id, project, task, reason, payload (for an install: the exact argument list; for an admin command: the exact command text and the approver), state, Shikiru's command id, output path, timestamps | Safe restart, the loop guard, approvals that run exactly what was shown, the admin audit |
+| `ops` | Every effect: kind (`resolve`, `start`, `submit`, `install`, `wait`, `admin`, `tool`), identity or Telegram update id, project, task, reason, payload (for an install: the exact argument list; for an admin command: the exact command text and the approver), state, Shikiru's command id, output path, timestamps | Safe restart, the loop guard, approvals that run exactly what was shown, the admin audit |
 | `conversations` | Each Expert or admin conversation: mode, number, scope, topic, effort, provider and session id, findings, state, last activity | The topic, the session and the handoff survive a restart |
 | `turns` | Each Expert turn: conversation, event id, text, answer, rung, state, call record | A turn is never run twice, and an interrupted one is reported |
 | `proposals` | Each Expert task proposal: the event id of its turn, conversation, state | A proposal is decided once, and an interrupted submission is not repeated |
@@ -373,9 +489,9 @@ Not stored: tasks, escalation packets, logs, agent usage beyond the call records
 Start-up runs in this order (`cli._run` and `bootstrap.compose`):
 
 1. The settings are loaded, the instance lock is taken, the composition root is built and the Telegram channel is verified.
-2. `recover()` closes the signals of removed components, asks the PO about any `/submit` an earlier process left unknown (it is not resubmitted), marks the Expert turns that were running as interrupted, settles the admin commands as [Admin mode](#admin-mode) describes, and prepares the forum topics.
+2. `recover()` closes the signals of removed components and tools, asks the PO about any `/submit` an earlier process left unknown (it is not resubmitted), marks the Expert turns that were running as interrupted, settles the admin commands as [Admin mode](#admin-mode) describes, and prepares the forum topics.
 3. The engine-start reconciler runs first. Until it settles, the project sources, the Dispatcher, the Scheduler and install recovery wait on its gate, so no signal is acted on while an earlier start is unknown. An unsettled start is confirmed from `status.engine_up` or failed, and it is never run again.
-4. Resolves that were issued but not confirmed are settled by observation: the escalation's state and events decide, and a lost one is shown to the PO again. Installs are settled by their check, and the PO is asked again if the tool is still missing. Outbox messages whose delivery was not confirmed are sent again, carrying their stable reference (`S41`), so a duplicate is recognizable.
+4. Resolves that were issued but not confirmed are settled by observation: the escalation's state and events decide, and a lost one is shown to the PO again. A `tool` op that was issued becomes `unknown` and is not sent again ([Tools](#tools)). Installs are settled by their check, and the PO is asked again if the tool is still missing. Outbox messages whose delivery was not confirmed are sent again, carrying their stable reference (`S41`), so a duplicate is recognizable.
 5. Parked signals whose wake-up time has passed are dispatched, and `new` and `handling` signals are handled again. A handler may therefore run twice for one signal, so its effects are keyed by the signal (an op identity, a message per signal).
 6. The liveness rule of [Signals and sources](#signals-and-sources) runs with the project sources.
 
@@ -431,10 +547,10 @@ shikiri-yaku/
     domain/       signals, categories, outcomes, rules and extensions, recipes (pure, no I/O)
     app/          dispatcher, router, scheduler, loop guard, sources, replies, outbox sender,
                   reconcilers, install executor, Reasoner ladder and assessor, Expert and its ladder
-    extensions/   infrastructure/ product/ review/ notice/   (each: rules, handler, actions)
-    ports.py      Protocols the core uses: ShikiruClient, Channel and its parts, Reasoner, ...
+    extensions/   infrastructure/ product/ review/ notice/ tool/   (each: rules, handler, actions)
+    ports.py      Protocols the core uses: ShikiruClient, Channel and its parts, Reasoner, Tool, ...
     adapters/     Shikiru MCP link, Telegram, Reasoner CLIs, Expert CLIs, Expert web tool,
-                  process runner, host lock, clock
+                  process runner, host lock, clock, tools/ (one module per tool and their registry)
     journal/      SQLite access; the only place with SQL
     bootstrap.py  the composition root: the only place that builds concrete objects
     cli.py        run, doctor, stats, service install, start, stop and restart, telegram adopt and forget
@@ -471,3 +587,6 @@ shikiri-yaku/
 19. **Task files are kept.** The copies under `task_files/` are never deleted.
 20. **Attachments are checked for Claude and Codex only.** Whether a Muse rung reads an attached file has not been checked. Telegram delivers each file of an album as its own message, so each is a turn.
 21. **The Expert chooses a task's files.** It can leave out one the task needs, and the tasks of an answer that asks for a sketch cannot name that sketch. The PO sees the names before *Submit all*.
+22. **A tool cannot act on Shikiru's questions or tasks.** It cannot hold back an escalation's message, or pause, resume, cancel or prioritize a task, and it does not learn the outcome of a task it proposed. It has one topic and no files.
+23. **Tool items can be missed.** A notice the tool forgets while the Operator is down is never shown, and a question closed because its tool was removed from the config is not shown again when the tool returns.
+24. **Going back past tools.** A version without tools refuses a config with `[tools]`. With that table removed it starts and closes the open tool signals, but it cannot process a reply to an old tool message. No schema number guards this.
