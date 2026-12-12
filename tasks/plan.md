@@ -3961,3 +3961,19 @@ Every Phase B to E entry in `tasks/todo.md` is checked. One conditional item fro
 claim one reason. Relax that to (reason, verdict) pairs only when a second category shares
 `decision_required`. Today only infrastructure's `HOST_TOOL_RULE`
 (`src/shikiri_yaku/extensions/infrastructure/rules.py`) claims it.
+
+## T-204: Tools, part 1 of 2
+
+Add the tool port, configuration, item synchronization and presentation, topic lifecycle,
+health and doctor support, with an empty adapter registry. Leave answering, commands and tool
+changes to status, details, pending and help for part 2. Do not migrate the journal.
+
+Acceptance criteria:
+
+- Without tools configured, no new job, topic, command, help line or status line appears and
+  existing behavior is unchanged.
+- Fake-tool tests cover new items shown once, first-sync questions without old notices, closing
+  unlisted questions, replacing changed questions by a new id, failed handlers leaving questions
+  open, and arbitrary exceptions or hangs not stopping the Operator.
+- An unknown adapter or invalid tool name stops startup with the key named.
+- Document the configuration and that no tool adapter ships yet; `uv run poe check` passes.
