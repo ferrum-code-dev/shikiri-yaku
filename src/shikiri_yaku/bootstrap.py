@@ -86,6 +86,7 @@ from shikiri_yaku.app.stats import Measures, Stats
 from shikiri_yaku.app.status import Status
 from shikiri_yaku.app.submit import Submitter
 from shikiri_yaku.app.tool_check import ToolCheck
+from shikiri_yaku.app.tool_commands import ToolCommands
 from shikiri_yaku.app.tools import ToolSync
 from shikiri_yaku.domain.rule_classifier import RuleClassifier
 from shikiri_yaku.domain.signal import OPERATOR_SCOPE
@@ -135,6 +136,7 @@ from shikiri_yaku.journal.reconcile import JournalReconcile
 from shikiri_yaku.journal.replies import JournalReplies
 from shikiri_yaku.journal.stats import JournalStats
 from shikiri_yaku.journal.submits import JournalSubmits
+from shikiri_yaku.journal.tool_ops import JournalToolOps
 from shikiri_yaku.journal.tools import JournalTools
 from shikiri_yaku.journal.topics import TopicStore
 from shikiri_yaku.journal.web import JournalWeb
@@ -587,6 +589,13 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
         expiry=ending,
     )
     jobs.append(outbox_job(settings, outbox, clock, channel, gone=ending))
+    tool_commands = ToolCommands(
+        tool_sources,
+        JournalToolOps(journal, OpStore(journal), channel_name=channel.name),
+        outbox,
+        clock,
+        max_text=channel.max_text,
+    )
     goal = goal_command(
         journal,
         clients,
@@ -614,6 +623,7 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
         turns=turns,
         proposals=proposals,
         tools=tool_sources,
+        tool_commands=tool_commands if tool_sources else None,
     )
 
     async def inbound_after_admin_recovery() -> None:
@@ -648,6 +658,7 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
             (*clients, *tools, OPERATOR_SCOPE), REMOVED_NOTE, clock.now()
         )
         goal.recover()
+        tool_commands.recover()
         recover_admin(
             JournalProposals(journal, OpStore(journal), channel_name=channel.name),
             conversations,
@@ -1066,6 +1077,7 @@ def inbound_job(
     turns: ExpertTurns | None = None,
     proposals: ExpertProposals | None = None,
     tools: Mapping[str, ToolSync] | None = None,
+    tool_commands: ToolCommands | None = None,
 ) -> Job:
     """Return the one poller of the PO's chat; it applies taps and replies as they arrive."""
     operator = settings.operator
@@ -1124,6 +1136,7 @@ def inbound_job(
         shared=channel.shared,
         ask=ask,
         tool_names=() if tools is None else tools.keys(),
+        tool_commands=tool_commands,
     )
     replies = Replies(
         JournalReplies(journal, signals, OpStore(journal), channel_name=channel.name),
