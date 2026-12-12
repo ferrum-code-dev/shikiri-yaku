@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["verdict","tool","manager","package","why","suggestion"],"properties":{"verdict":{"type":"string","enum":["host_tool","project_dependency","other"]},"tool":{"type":["string","null"]},"manager":{"type":["string","null"]},"package":{"type":["string","null"]},"why":{"type":"string"},"suggestion":{"type":"string"}}}
