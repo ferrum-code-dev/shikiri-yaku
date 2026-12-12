@@ -1,5 +1,39 @@
 # Todo
 
+## Planned work: Google Antigravity CLI (agy) adapter (T-206)
+
+### G1
+
+- [ ] G1. Probe `agy` CLI (1.5.28+) in isolated temp directories and capture redacted fixtures under `tests/fixtures/agy/`.
+
+## Acceptance criteria
+- Redacted fixtures and `tests/fixtures/agy/README.md` are committed under `tests/fixtures/agy/`, recording the tested `agy` version, date, redactions, exact verified flags/settings, session-storage location, and explicit pass/fail verdicts for both the Reasoner safety gate and the Expert safety/MCP gate.
+- Captured fixtures cover: a successful structured `BlockerAnswer` run with usage, failure/error/auth/quota shapes, and (when the Expert gate passes) first-turn and resumed-turn structured `ExpertAnswer` runs with `conversation_id` and `expert_web` MCP refusal/grant behavior.
+- The Reasoner safety gate is verified by real probes attempting file writes, shell execution and unapproved network/web access in isolated temporary directories; none succeeds and none hangs waiting for interactive approval.
+- The Expert safety and MCP gate is verified by real probes testing multi-turn `--conversation <id>` resume with `--json-schema` and model/effort changes, `--add-dir` reads and conversation-file reads, refusal of writes to component directories and shell execution, and per-turn `expert_web` MCP wiring via `--settings` without mutating `~/.gemini/config/mcp_config.json` while built-in web/search tools and other MCP servers stay disabled.
+- No production code changes, no files outside `tests/fixtures/agy/` and `tasks/todo.md` are modified, all temporary probe directories are removed, and `git diff --check` passes.
+
+### G2
+
+- [ ] G2. Implement `AgyRung` in `src/shikiri_yaku/adapters/agents/agy.py`, register `agy` in `registry.py`, add unit tests and update docs, after G1.
+
+## Acceptance criteria
+- `src/shikiri_yaku/adapters/agents/agy.py` implements `AgyRung` and exports `AGENT = AgentAdapter(name="agy", reasoner=AgyRung, expert=None)`, and `src/shikiri_yaku/adapters/agents/registry.py` registers `agy` by module only; `tests/unit/test_agent_registry.py` passes untouched.
+- Table-driven offline tests in `tests/unit/test_agy_rung.py` fix the argument list (with and without effort, verified safety flags/settings present, forbidden unsafe flags absent) and cover captured-fixture cases: valid `BlockerAnswer` with usage extraction, error/failed result, missing result, invalid schema, malformed/non-JSON output, non-zero exit, timeout, `agy --version` probe failure, and ladder fallback.
+- `tests/unit/test_composition.py` is updated for the sorted Reasoner adapter list (`agy, claude, codex, muse`), and `agy:<model>` / `agy:<model>:<effort>` are accepted in `[reasoner].ladder`.
+- `README.md` and `docs/reference.md` document `agy` as a Reasoner adapter, its effort support, `doctor` probe behavior, and its verified read-only/sandbox/session-storage limits; `docs/design.md` is unchanged and any design gaps are noted in the report.
+- `uv run poe check` passes.
+
+### G3
+
+- [ ] G3. Implement `AgyExpert` in `src/shikiri_yaku/adapters/agents/agy.py` (or fail closed with `expert=None` if G1's Expert gate failed), add unit tests and update docs, after G2.
+
+## Acceptance criteria
+- If G1's Expert safety and MCP gate passed: `AgyExpert` is implemented in `src/shikiri_yaku/adapters/agents/agy.py` and wired into `AGENT` with `sketcher=None`, using only verified flags and per-turn `--settings` for `expert_web` without touching `~/.gemini/config/mcp_config.json`; `tests/unit/test_agy_expert.py` has table-driven offline tests covering first and resumed turn argv, effort override, session tracking/mismatch, `ExpertAnswer` and `AdminAnswer` validation, scope and conversation-file checks, `expert_web` MCP wiring and web-grant flow, failure/timeout cases, and ladder resume/handoff; `tests/unit/test_composition.py` is updated for the sorted Expert adapter list (`agy, claude, codex, muse`).
+- If G1's Expert safety and MCP gate failed: `AGENT` keeps `expert=None`, no safety boundary is weakened, a unit test confirms `agy` is rejected in `[expert].ladder`, and the exact verified limitation is documented in `README.md` and `docs/reference.md`.
+- `README.md` and `docs/reference.md` accurately describe `agy` Expert support (or its Reasoner-only limitation), effort support, and verified read-only/sandbox/scope/session-storage limits; `docs/design.md` is unchanged and any design gaps are listed in the report.
+- `tests/unit/test_agent_registry.py` and `uv run poe check` pass.
+
 ## Planned work: Replace a pull request's older message (T-203)
 
 - [x] T-203. Delete the older review message of a pull request: the T-216 conflict retry's same-URL re-announcement closes the old signal and deletes its review copy; an interrupted deletion is tried again, and scheduled reminders remain separate.
