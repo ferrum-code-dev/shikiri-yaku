@@ -1159,6 +1159,7 @@ def inbound_job(
         proposals=proposals,
         expert_turns=turns,
         tools=tools,
+        tool_actions=tool_commands,
     )
     health = HealthSource(OPERATOR_SCOPE, sources, clock, operator.link_unreachable_min)
     service = InboundService(

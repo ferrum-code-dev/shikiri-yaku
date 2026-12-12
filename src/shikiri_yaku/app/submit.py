@@ -39,6 +39,25 @@ class Submitter:
         now = self._clock.now()
         return await self._advance(client, self._log.intend(event_id, payload, now), now)
 
+    async def submit_tool(self, event_id: int, payload: SubmitPayload) -> SubmitOp | None:
+        """Submit a tool choice once per signal, including across restart."""
+        now = self._clock.now()
+        op = self._log.intend_tool(event_id, payload, now)
+        return (
+            None if op is None else await self._advance(self._clients[payload.component], op, now)
+        )
+
+    def tool_result(self, event_id: int) -> SubmitOp | None:
+        """Return a finished tool submission for replay of its reporting."""
+        op = self._log.by_event(event_id)
+        if (
+            op is None
+            or op.payload.tool_signal is None
+            or op.status in (SubmitStatus.INTENDED, SubmitStatus.ISSUED)
+        ):
+            return None
+        return op
+
     async def retry(self, prompt_id: int, event_id: int) -> SubmitOp | None:
         """Return the replacement of an unknown goal, or None when the tap may not retry it."""
         now = self._clock.now()

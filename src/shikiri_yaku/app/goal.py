@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from shikiri_yaku.app.command_reply import queue_command_reply
 from shikiri_yaku.domain.callback import SUBMIT_VERB, decode_callback, submit_data
 from shikiri_yaku.domain.outbound import Purpose, fit
+from shikiri_yaku.domain.secrets import secret_form
 from shikiri_yaku.ports import (
     Button,
     Message,
@@ -99,6 +100,39 @@ class GoalCommand:
         op = await self._submitter.retry(callback[1], item.id)
         if op is not None:
             self._report(op)
+
+    async def submit_tool(
+        self, item: Inbound, number: int, label: str, component: str, request: str
+    ) -> None:
+        """Submit a confirmed tool task, refusing unknown components and secret requests."""
+        if component not in self._clients or secret_form([request]) is not None:
+            queue_command_reply(
+                self._outbox,
+                [item.place],
+                "The tool task was refused.",
+                key=f"tool-task-refused:{item.id}",
+                now=self._clock.now(),
+                max_text=self._max_text,
+            )
+            return
+        payload = SubmitPayload(
+            component=component,
+            request=request,
+            place=item.place,
+            tool_signal=number,
+            tool_label=label,
+        )
+        op = await self._submitter.submit_tool(item.id, payload)
+        if op is not None:
+            self._report(op)
+
+    def replay_tool(self, event_id: int) -> bool:
+        """Repeat only the journaled report for a completed tool submission."""
+        op = self._submitter.tool_result(event_id)
+        if op is None:
+            return False
+        self._report(op)
+        return True
 
     def recover(self) -> None:
         """Ask about each request an earlier process left unknown."""

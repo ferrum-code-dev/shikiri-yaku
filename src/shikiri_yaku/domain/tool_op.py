@@ -14,11 +14,15 @@ class ToolCommandPayload(BaseModel):
     """The request and destination stored before a tool command is issued."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    action: Literal["command"] = "command"
+    action: Literal["command", "act"] = "command"
     place: Place
-    text: str
+    text: str | None
     delivery_id: str
     response: str | None = None
+    signal_number: int | None = None
+    item_id: str | None = None
+    choice_key: str | None = None
+    choice_label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

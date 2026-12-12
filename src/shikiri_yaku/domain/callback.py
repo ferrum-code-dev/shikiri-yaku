@@ -3,6 +3,7 @@ from typing import Final, Literal
 from pydantic import PositiveInt, TypeAdapter
 
 type AnswerTap = tuple[Literal["a"], PositiveInt, PositiveInt]
+type ToolConfirmTap = tuple[Literal["c"], PositiveInt, PositiveInt]
 type DetailsTap = tuple[Literal["d"], PositiveInt]
 type StopRemindersTap = tuple[Literal["k"], PositiveInt]
 type SubmitTap = tuple[Literal["s"], PositiveInt]
@@ -14,6 +15,7 @@ type WebTap = tuple[Literal["w", "n"], PositiveInt]
 type AdminTap = tuple[Literal["u", "v"], PositiveInt]
 type Callback = (
     AnswerTap
+    | ToolConfirmTap
     | DetailsTap
     | StopRemindersTap
     | SubmitTap

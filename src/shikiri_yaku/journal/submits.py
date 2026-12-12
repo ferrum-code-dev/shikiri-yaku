@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Final
 
 from shikiri_yaku.journal.database import JournalError, stamp
 from shikiri_yaku.journal.ops import NewOp, OpState
+from shikiri_yaku.journal.tool_ops import resolve_tool_signal
 from shikiri_yaku.ports import SubmitOp, SubmitPayload, SubmitStatus
 
 if TYPE_CHECKING:
@@ -28,6 +29,34 @@ class JournalSubmits:
 
     def intend(self, event_id: int, payload: SubmitPayload, now: datetime) -> SubmitOp:
         return self._intend(_identity(self._channel_name, event_id), payload, now)
+
+    def by_event(self, event_id: int) -> SubmitOp | None:
+        row = self._database.connection.execute(
+            "SELECT id FROM ops WHERE identity = ? AND kind = ?",
+            (_identity(self._channel_name, event_id), _KIND),
+        ).fetchone()
+        return None if row is None else self.get(row["id"])
+
+    def intend_tool(self, event_id: int, payload: SubmitPayload, now: datetime) -> SubmitOp | None:
+        """Guard all outstanding submissions of one tool question in the same transaction."""
+        identity = _identity(self._channel_name, event_id)
+        with self._database.transaction():
+            row = self._database.connection.execute(
+                "SELECT identity FROM ops WHERE kind = ? "
+                "AND json_extract(payload, '$.tool_signal') = ? "
+                "AND state IN (?, ?, ?, ?) ORDER BY id LIMIT 1",
+                (
+                    _KIND,
+                    payload.tool_signal,
+                    OpState.INTENDED,
+                    OpState.ISSUED,
+                    OpState.CONFIRMED,
+                    OpState.UNKNOWN,
+                ),
+            ).fetchone()
+            if row is not None and row["identity"] != identity:
+                return None
+            return self._intend(identity, payload, now)
 
     def intend_task(
         self, proposal_id: int, index: int, payload: SubmitPayload, now: datetime
@@ -52,13 +81,25 @@ class JournalSubmits:
         return self._move(op_id, OpState.INTENDED, OpState.ISSUED, now)
 
     def confirm(self, op_id: int, ack: Ack, now: datetime) -> None:
-        self._move(op_id, OpState.ISSUED, OpState.CONFIRMED, now, ack)
+        self._settle(op_id, OpState.CONFIRMED, now, ack)
 
     def fail(self, op_id: int, now: datetime) -> None:
         self._move(op_id, OpState.ISSUED, OpState.FAILED, now)
 
     def uncertain(self, op_id: int, now: datetime) -> None:
-        self._move(op_id, OpState.ISSUED, OpState.UNKNOWN, now)
+        self._settle(op_id, OpState.UNKNOWN, now)
+
+    def _settle(self, op_id: int, state: OpState, now: datetime, ack: Ack | None = None) -> None:
+        with self._database.transaction():
+            op = self.get(op_id)
+            if (
+                op is not None
+                and self._move(op_id, OpState.ISSUED, state, now, ack)
+                and op.payload.tool_signal is not None
+            ):
+                resolve_tool_signal(
+                    self._database, op.payload.tool_signal, op.payload.tool_label or "", now
+                )
 
     def retry(self, prompt_id: int, event_id: int, now: datetime) -> SubmitOp | None:
         """Consume the prompt and intend its replacement, in one transaction with the check.

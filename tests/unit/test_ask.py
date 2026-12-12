@@ -690,6 +690,27 @@ def test_ask_in_general_through_the_inbound_service(
         assert button.message.buttons[0].url == "https://t.me/c/123/22"
 
 
+def test_shared_expert_in_tool_topic_offers_selection(tmp_path: Path) -> None:
+    h = Harness(tmp_path, shared=True)
+    h.commands = Commands(
+        h.outbox,
+        Clock(),
+        cast("Status", None),
+        cast("OpenCommand", None),
+        cast("GoalCommand", None),
+        places=FixedPlaces(topics={77: "desk"}),
+        name_max_chars=40,
+        shared=FakeSharedChat(),
+        ask=h.ask,
+        max_text=MESSAGE_TEXT_LIMIT,
+        tool_names=("desk",),
+    )
+    h.send("/expert hello", thread=77)
+    assert h.topics.created == []
+    [offer] = h.outbox.pending()
+    assert offer.message.buttons[0].label == "/expert@bot"
+
+
 def test_selection_opens_once_and_edits_the_reply(tmp_path: Path) -> None:
     h = Harness(tmp_path, shared=True)
     original = _ask(1, "-100123/71")
