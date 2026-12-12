@@ -86,6 +86,23 @@ class Factory:
         return self.tool
 
 
+class PersistentTool(FakeTool):
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+        self.runs = 0
+        self.cancelled = 0
+
+    async def run(self) -> None:
+        self.runs += 1
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled += 1
+            raise
+
+
 class ForumBot(_ForumBot):
     async def call(self, method: str, payload: Mapping[str, object]) -> object:
         if method == "closeForumTopic":
@@ -308,6 +325,36 @@ def test_tool_link_exceptions_and_hanging_reads_do_not_stop_operator(tmp_path: P
         asyncio.run(_deliver(composition.jobs, scenario()))
     finally:
         composition.close()
+
+
+def test_healthy_tool_link_stays_running_past_call_timeout() -> None:
+    database = Database.open(":memory:")
+    clock = NapClock()
+    signals = SignalStore(database)
+    health = HealthSource("desk", JournalSources(CursorStore(database, signals), signals), clock, 1)
+    tool = PersistentTool()
+    source = ToolSync(
+        "desk", tool, JournalTools(database), health, clock, interval_s=1, timeout_s=0.01
+    )
+
+    async def scenario() -> None:
+        task = asyncio.create_task(source.maintain_link())
+        try:
+            await asyncio.wait_for(tool.started.wait(), timeout=1)
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(asyncio.Event().wait(), timeout=0.08)
+            assert tool.runs == 1
+            assert tool.cancelled == 0
+            assert not task.done()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    try:
+        asyncio.run(scenario())
+        assert tool.cancelled == 1
+    finally:
+        database.close()
 
 
 @pytest.mark.parametrize("hangs", [False, True])

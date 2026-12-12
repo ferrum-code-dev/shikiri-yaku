@@ -76,8 +76,7 @@ class ToolSync:
         """Supervise the adapter's link without letting it end the Operator."""
         while True:
             try:
-                async with asyncio.timeout(self._timeout_s):
-                    await self._tool.run()
+                await self._tool.run()
             except Exception as error:  # noqa: BLE001 -- a faulty adapter cannot end the Operator
                 _LOG.warning("Tool %s link stopped: %s", self._name, type(error).__name__)
             await self._clock.sleep(self._interval_s)
