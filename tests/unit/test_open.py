@@ -7,13 +7,23 @@ from typing import TYPE_CHECKING, Final, cast
 import pytest
 
 from shikiri_yaku.adapters.telegram import MESSAGE_TEXT_LIMIT, telegram_place
+from shikiri_yaku.app.open_command import OpenCommand
 from shikiri_yaku.app.replies import Replies
 from shikiri_yaku.bootstrap import goal_command
 from shikiri_yaku.domain.inbound import Inbound, InboundKind
 from shikiri_yaku.domain.outbound import Purpose
+from shikiri_yaku.extensions.tool.extension import ToolHandler
 from shikiri_yaku.journal import JournalFinalEdits, JournalReplacements
+from shikiri_yaku.journal.open import JournalOpen
 from shikiri_yaku.journal.signals import NewSignal, SignalState
-from shikiri_yaku.ports import EscalationStatus, ShikiruClient, ShikiruLinkDownError
+from shikiri_yaku.journal.tools import JournalTools
+from shikiri_yaku.ports import (
+    EscalationStatus,
+    ShikiruClient,
+    ShikiruLinkDownError,
+    ToolChoice,
+    ToolItem,
+)
 from shikiri_yaku.settings import InfrastructureSettings
 from tests.support.places import FixedPlaces
 from tests.unit.test_replies import NOW, Client, Clock, Harness
@@ -21,7 +31,7 @@ from tests.unit.test_replies import NOW, Client, Clock, Harness
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from shikiri_yaku.ports import EscalationView
+    from shikiri_yaku.ports import EscalationView, Reshower
 
 API_TOPIC: Final = 77
 WEB_TOPIC: Final = 78
@@ -147,6 +157,48 @@ def _stored(h: Harness) -> list[tuple[int | None, Purpose | None]]:
 def _reopen_in_shikiru(h: Harness) -> None:
     record = h.client.view.escalation.model_copy(update={"status": EscalationStatus.OPEN})
     h.client.view = h.client.view.model_copy(update={"escalation": record})
+
+
+def test_pending_reshows_listed_tool_questions_once(h: Harness) -> None:
+    question = ToolItem("q", "Question", "Body", (ToolChoice("yes", "Yes"),))
+
+    class Tool:
+        async def items(self) -> list[ToolItem]:
+            return [question]
+
+    tools = {"desk": Tool()}
+    JournalTools(h.database).record("desk", [question], NOW)
+    log = JournalOpen(h.database, h.signals)
+    places = FixedPlaces([telegram_place(1001)])
+    renderer = ToolHandler(
+        tools, h.signals, h.outbox, Clock(NOW), places, max_text=4096, label_max_chars=64
+    )
+    command = OpenCommand(
+        log,
+        {},
+        cast("Reshower", None),
+        h.outbox,
+        Clock(NOW),
+        places=places,
+        max_text=4096,
+        tools=tools,
+        tool_questions=log,
+        tool_reshower=renderer,
+    )
+    item = Inbound(
+        id=700,
+        key="700",
+        kind=InboundKind.TEXT,
+        sender="1001",
+        place=telegram_place(1001),
+        message_ref="1001/90",
+        text="/pending",
+    )
+    asyncio.run(command.handle(item, "desk"))
+    asyncio.run(command.handle(item, "desk"))
+    questions = [message for message in h.outbox.pending() if message.message.buttons]
+    assert len(questions) == 1
+    assert questions[0].message.buttons[0].data.startswith("a:")
 
 
 def test_replaying_the_same_open_update_re_shows_nothing_new(h: Harness) -> None:

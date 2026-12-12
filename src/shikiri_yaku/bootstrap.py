@@ -102,7 +102,7 @@ from shikiri_yaku.extensions.product.extension import product_extension
 from shikiri_yaku.extensions.product.forwarder import ProductForwarder
 from shikiri_yaku.extensions.review.extension import review_extension
 from shikiri_yaku.extensions.tool.extension import QUESTION_KEY as TOOL_QUESTION_KEY
-from shikiri_yaku.extensions.tool.extension import tool_extension
+from shikiri_yaku.extensions.tool.extension import ToolHandler, tool_extension
 from shikiri_yaku.instance import HOST_LOCK_FILE_NAME
 from shikiri_yaku.journal import (
     JOURNAL_FILE_NAME,
@@ -1081,6 +1081,15 @@ def inbound_job(
     )
     sources = JournalSources(CursorStore(journal, signals), signals)
     open_log = JournalOpen(journal, signals)
+    tool_reshower = ToolHandler(
+        {} if tools is None else tools,
+        signals,
+        outbox,
+        clock,
+        places,
+        max_text=channel.max_text,
+        label_max_chars=settings.handlers.product.button_label_max_chars,
+    )
     opened = OpenCommand(
         open_log,
         clients,
@@ -1091,6 +1100,9 @@ def inbound_job(
         max_text=channel.max_text,
         install_approval=InstallApprovalPresenter(),
         approval_expiry_h=settings.handlers.infrastructure.approval_expiry_h,
+        tools=tools,
+        tool_questions=open_log,
+        tool_reshower=tool_reshower,
     )
     commands = Commands(
         outbox,
@@ -1102,6 +1114,7 @@ def inbound_job(
             open_log,
             approval_expiry_h=settings.handlers.infrastructure.approval_expiry_h,
             tools=tools,
+            tool_questions=open_log,
         ),
         opened,
         goal,

@@ -70,6 +70,13 @@ class ToolHandler:
         item = next((item for item in items if item.id == signal.source_id and item.choices), None)
         if item is None:
             raise LookupError(signal.id)
+        self.reshow(number, signal, item, key=f"{QUESTION_KEY}:{number}")
+        return Notified("sent the tool question")
+
+    def reshow(self, number: int, signal: Signal, item: ToolItem, *, key: str) -> None:
+        """Show a listed question using its existing signal number and a delivery key."""
+        places = self._places.for_signal(signal.project, signal.kind)
+        heading = f"S{number} · {signal.project}"
         lines: list[str] = []
         buttons: list[Button] = []
         for position, choice in enumerate(item.choices, 1):
@@ -91,11 +98,10 @@ class ToolHandler:
             Purpose.QUESTION,
             places,
             Message(body, tuple(buttons), heading),
-            key=f"{QUESTION_KEY}:{number}",
+            key=key,
             now=self._clock.now(),
             slot=QUESTION_SLOT,
         )
-        return Notified("sent the tool question")
 
 
 def tool_extension(

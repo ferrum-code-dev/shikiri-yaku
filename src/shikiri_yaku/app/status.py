@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import datetime
 
+    from shikiri_yaku.domain.signal import Signal
     from shikiri_yaku.ports import (
         Clock,
         EscalationView,
@@ -58,6 +59,10 @@ _UNREACHABLE_TEXT: Final = "📡 cannot reach Shikiru"
 
 class ToolItems(Protocol):
     async def items(self) -> Sequence[ToolItem]: ...
+
+
+class ToolQuestions(Protocol):
+    def tool_questions(self) -> list[tuple[int, Signal]]: ...
 
 
 def _no_quotas() -> dict[str, list[QuotaWindow]]:
@@ -113,6 +118,7 @@ class Status:
         *,
         approval_expiry_h: int | None = None,
         tools: Mapping[str, ToolItems] | None = None,
+        tool_questions: ToolQuestions | None = None,
     ) -> None:
         self._clients = clients
         self._lifecycles = lifecycles
@@ -120,6 +126,7 @@ class Status:
         self._open_log = open_log
         self._approval_expiry_h = approval_expiry_h
         self._tools: Mapping[str, ToolItems] = {} if tools is None else tools
+        self._tool_questions = tool_questions
 
     async def components(self, component: str | None = None) -> list[ComponentStatus]:
         """Return each component's status, or only the named component's."""
@@ -152,7 +159,13 @@ class Status:
             except ToolError:
                 lines.append(f"🔴 {name}: unreachable")
             else:
-                count = sum(bool(item.choices) for item in items)
+                listed = {item.id for item in items if item.choices}
+                questions = (
+                    () if self._tool_questions is None else self._tool_questions.tool_questions()
+                )
+                count = sum(
+                    signal.project == name and signal.source_id in listed for _, signal in questions
+                )
                 lines.append(f"{name}: {count} open questions")
         return lines
 

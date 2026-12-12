@@ -11,6 +11,8 @@ from shikiri_yaku.app.status import Engine, Status
 from shikiri_yaku.domain.signal import Lifecycle
 from shikiri_yaku.journal import CursorStore, Database, JournalSources, SignalStore
 from shikiri_yaku.journal.open import JournalOpen
+from shikiri_yaku.journal.signals import SignalState
+from shikiri_yaku.journal.tools import JournalTools
 from shikiri_yaku.ports import (
     EngineStatus,
     EscalationRecord,
@@ -183,12 +185,15 @@ def test_tool_status_counts_questions_and_scopes_the_view(database: Database) ->
 
     signals = SignalStore(database)
     sources = JournalSources(CursorStore(database, signals), signals)
+    JournalTools(database).record("desk", asyncio.run(Tool().items()), NOW)
+    open_log = JournalOpen(database, signals)
     status = Status(
         {"api": cast("ShikiruClient", _Client())},
         sources,
         _Clock(),
-        JournalOpen(database, signals),
+        open_log,
         tools={"desk": Tool(), "offline": Down()},
+        tool_questions=open_log,
     )
     report = asyncio.run(status.report())
     assert "desk: 1 open questions" in report
@@ -197,6 +202,10 @@ def test_tool_status_counts_questions_and_scopes_the_view(database: Database) ->
     assert "desk: 1 open questions" in scoped
     assert "api" not in scoped
     assert "offline" not in scoped
+    stored = signals.by_id("desk:tool_question:q")
+    assert stored is not None
+    signals.transition(stored.number, SignalState.NEW, SignalState.RESOLVED, NOW)
+    assert "desk: 0 open questions" in asyncio.run(status.report("desk"))
 
 
 @pytest.mark.parametrize(

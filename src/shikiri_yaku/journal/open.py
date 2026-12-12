@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from shikiri_yaku.domain.signal import Kind
 from shikiri_yaku.journal.ops import OpState, OpStore
+from shikiri_yaku.journal.signals import SignalState
 from shikiri_yaku.ports import InstallOp, PendingApproval, ResolutionKind, ResolvePayload
 
 if TYPE_CHECKING:
@@ -26,6 +28,18 @@ class JournalOpen:
     def forwarded(self) -> list[tuple[int, Signal]]:
         return [
             (stored.number, stored.to_signal()) for stored in self._signals.forwarded_escalations()
+        ]
+
+    def tool_questions(self) -> list[tuple[int, Signal]]:
+        """Return non-final tool questions, including questions not yet forwarded."""
+        rows = self._database.connection.execute(
+            "SELECT number FROM signals WHERE kind = ? AND state NOT IN (?, ?) ORDER BY number",
+            (Kind.TOOL_QUESTION, SignalState.RESOLVED, SignalState.CLOSED),
+        ).fetchall()
+        return [
+            (signal.number, signal.to_signal())
+            for row in rows
+            if (signal := self._signals.get(row["number"])) is not None
         ]
 
     def pending_approvals(self) -> list[PendingApproval]:
