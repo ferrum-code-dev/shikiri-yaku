@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["reply","title","findings"],"properties":{"reply":{"type":"string"},"title":{"type":"string"},"findings":{"type":"string"}}}

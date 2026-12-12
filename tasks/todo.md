@@ -8,7 +8,7 @@
 
 ### G1b
 
-- [ ] G1b. Probe `agy` 1.5.28 workspace hooks (`.agents/hooks.json` `PreToolUse`), workspace plugins (`.agents/plugins/expert-web/`), and `trustedWorkspaces` in isolated temp directories and update `tests/fixtures/agy/`.
+- [x] G1b. Probe `agy` 1.5.28 workspace hooks (`.agents/hooks.json` `PreToolUse`), workspace plugins (`.agents/plugins/expert-web/`), and `trustedWorkspaces` in isolated temp directories and update `tests/fixtures/agy/`.
 
 ## Acceptance criteria
 - Redacted fixtures and updated verdicts/documentation in `tests/fixtures/agy/README.md` are committed under `tests/fixtures/agy/`, recording the tested `agy` version, date, redactions, exact verified hook/plugin/settings shapes, `trustedWorkspaces` effect, broken-hook fail-open behavior and residual risk, and explicit pass/fail verdicts for both the Reasoner and Expert gates.
