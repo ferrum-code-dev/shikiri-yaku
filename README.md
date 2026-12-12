@@ -151,8 +151,9 @@ was sent.
 | `/status` | Shows one line per component, those that need attention first: engine state, running count, items waiting for you and exhausted quotas. |
 | `/details` | Shows every running, queued and escalated task, each agent's quota with its reset time, and why a component is down or unreachable. |
 | `/pending` | Re-shows open questions and pending approvals. |
-| `/help` | Lists the commands. Free text also returns this list. |
+| `/help` | Lists the commands. Free text also returns this list, except in a tool topic. |
 | `/submit <component> <request>` | Submits a request to that component's Shikiru project. |
+| `/tool <name> <text>` | Sends a command to a configured tool. |
 | `/expert <question>` | Opens an Expert conversation and answers the question. |
 | `/admin <question>` | Opens an admin conversation, for admins listed in `[admin]`. The chat is not private. |
 
@@ -166,6 +167,10 @@ component's topic to scope it:
 The request goes to Shikiru as written. If the outcome is uncertain, the bot offers **Submit again**
 and never retries on its own. Check the Shikiru project before you tap it, because the first request
 may have been accepted. Details are in [Request outcomes](docs/reference.md#request-outcomes).
+
+A configured tool has its own topic. Plain text in that topic sends a command to the tool;
+`/status`, `/details` and `/pending` cover that tool. An uncertain tool command is never retried
+automatically; check the tool before sending it again.
 
 ### `/expert`
 

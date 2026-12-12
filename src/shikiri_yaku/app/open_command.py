@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Protocol
 
 from shikiri_yaku.app.command_reply import queue_command_reply
 from shikiri_yaku.app.replies import answer_data, confirm_key, confirm_message
@@ -14,6 +14,7 @@ from shikiri_yaku.ports import (
     EscalationResolution,
     EscalationStatus,
     ShikiruError,
+    ToolError,
     escalation_choices,
 )
 
@@ -21,7 +22,9 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from datetime import datetime
 
+    from shikiri_yaku.app.status import ToolItems, ToolQuestions
     from shikiri_yaku.domain.inbound import Inbound
+    from shikiri_yaku.domain.signal import Signal
     from shikiri_yaku.ports import (
         Clock,
         EscalationView,
@@ -33,7 +36,13 @@ if TYPE_CHECKING:
         Places,
         Reshower,
         ShikiruClient,
+        ToolItem,
     )
+
+
+class ToolReshower(Protocol):
+    def reshow(self, number: int, signal: Signal, item: ToolItem, *, key: str) -> None: ...
+
 
 _NOTHING: Final = "Nothing is waiting for you."
 _NOTHING_IN: Final = "Nothing is waiting for you in {component}."
@@ -77,6 +86,9 @@ class OpenCommand:
         max_text: int,
         install_approval: InstallApprovalRenderer | None = None,
         approval_expiry_h: int | None = None,
+        tools: Mapping[str, ToolItems] | None = None,
+        tool_questions: ToolQuestions | None = None,
+        tool_reshower: ToolReshower | None = None,
     ) -> None:
         self._log = log
         self._clients = clients
@@ -87,12 +99,17 @@ class OpenCommand:
         self._max_text = max_text
         self._install_approval = install_approval
         self._approval_expiry_h = approval_expiry_h
+        self._tools: Mapping[str, ToolItems] = {} if tools is None else tools
+        self._tool_questions = tool_questions
+        self._tool_reshower = tool_reshower
 
     async def handle(self, item: Inbound, component: str | None) -> None:
         if self._outbox.command_reply_queued(_done_key(item.id)):
             return
         listed, unreachable = await self._listed(component)
         questions = await self._reshow_questions(item.id, listed)
+        tool_questions, tool_unreachable = await self._reshow_tools(item.id, component)
+        questions.extend(tool_questions)
         approvals = self._queue_approvals(item.id, listed)
         installs = self._queue_install_approvals(item.id, listed)
         if questions or approvals or installs:
@@ -101,7 +118,7 @@ class OpenCommand:
                 _grouped(questions, approvals, installs),
                 f"pending:{item.id}:summary",
             )
-        elif not unreachable:
+        elif not unreachable and not tool_unreachable:
             self._reply(item, _nothing(component), f"pending:{item.id}:nothing")
         if unreachable:
             self._reply(
@@ -109,7 +126,38 @@ class OpenCommand:
                 f"Shikiru did not answer for {', '.join(unreachable)}.",
                 f"pending:{item.id}:unreachable",
             )
+        if tool_unreachable:
+            self._reply(
+                item,
+                f"Tools did not answer: {', '.join(tool_unreachable)}.",
+                f"pending:{item.id}:tools-unreachable",
+            )
         self._complete(item)
+
+    async def _reshow_tools(
+        self, event_id: int, component: str | None
+    ) -> tuple[list[int], list[str]]:
+        if self._tool_questions is None or self._tool_reshower is None:
+            return [], []
+        signals = self._tool_questions.tool_questions()
+        shown: list[int] = []
+        unreachable: list[str] = []
+        for name, tool in self._tools.items():
+            if component is not None and component != name:
+                continue
+            try:
+                items = {item.id: item for item in await tool.items() if item.choices}
+            except ToolError:
+                unreachable.append(name)
+                continue
+            for number, signal in signals:
+                item = items.get(signal.source_id) if signal.project == name else None
+                if item is not None:
+                    self._tool_reshower.reshow(
+                        number, signal, item, key=f"pending:{event_id}:{number}"
+                    )
+                    shown.append(number)
+        return shown, unreachable
 
     async def _reshow_questions(
         self, event_id: int, listed: Mapping[tuple[str, str], EscalationView]

@@ -86,6 +86,7 @@ from shikiri_yaku.app.stats import Measures, Stats
 from shikiri_yaku.app.status import Status
 from shikiri_yaku.app.submit import Submitter
 from shikiri_yaku.app.tool_check import ToolCheck
+from shikiri_yaku.app.tool_commands import ToolCommands
 from shikiri_yaku.app.tools import ToolSync
 from shikiri_yaku.domain.rule_classifier import RuleClassifier
 from shikiri_yaku.domain.signal import OPERATOR_SCOPE
@@ -102,7 +103,7 @@ from shikiri_yaku.extensions.product.extension import product_extension
 from shikiri_yaku.extensions.product.forwarder import ProductForwarder
 from shikiri_yaku.extensions.review.extension import review_extension
 from shikiri_yaku.extensions.tool.extension import QUESTION_KEY as TOOL_QUESTION_KEY
-from shikiri_yaku.extensions.tool.extension import tool_extension
+from shikiri_yaku.extensions.tool.extension import ToolHandler, tool_extension
 from shikiri_yaku.instance import HOST_LOCK_FILE_NAME
 from shikiri_yaku.journal import (
     JOURNAL_FILE_NAME,
@@ -135,6 +136,7 @@ from shikiri_yaku.journal.reconcile import JournalReconcile
 from shikiri_yaku.journal.replies import JournalReplies
 from shikiri_yaku.journal.stats import JournalStats
 from shikiri_yaku.journal.submits import JournalSubmits
+from shikiri_yaku.journal.tool_ops import JournalToolOps
 from shikiri_yaku.journal.tools import JournalTools
 from shikiri_yaku.journal.topics import TopicStore
 from shikiri_yaku.journal.web import JournalWeb
@@ -149,7 +151,7 @@ from shikiri_yaku.settings import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping, Sequence
+    from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 
     from pydantic import BaseModel
 
@@ -587,6 +589,13 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
         expiry=ending,
     )
     jobs.append(outbox_job(settings, outbox, clock, channel, gone=ending))
+    tool_commands = ToolCommands(
+        tool_sources,
+        JournalToolOps(journal, OpStore(journal), channel_name=channel.name),
+        outbox,
+        clock,
+        max_text=channel.max_text,
+    )
     goal = goal_command(
         journal,
         clients,
@@ -596,6 +605,7 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
         channel=channel.name,
         max_text=channel.max_text,
         shared_chat=channel.shared is not None,
+        tool_names=settings.tools.keys(),
     )
     inbound = inbound_job(
         settings,
@@ -613,6 +623,7 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
         turns=turns,
         proposals=proposals,
         tools=tool_sources,
+        tool_commands=tool_commands if tool_sources else None,
     )
 
     async def inbound_after_admin_recovery() -> None:
@@ -647,6 +658,7 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
             (*clients, *tools, OPERATOR_SCOPE), REMOVED_NOTE, clock.now()
         )
         goal.recover()
+        tool_commands.recover()
         recover_admin(
             JournalProposals(journal, OpStore(journal), channel_name=channel.name),
             conversations,
@@ -1065,6 +1077,7 @@ def inbound_job(
     turns: ExpertTurns | None = None,
     proposals: ExpertProposals | None = None,
     tools: Mapping[str, ToolSync] | None = None,
+    tool_commands: ToolCommands | None = None,
 ) -> Job:
     """Return the one poller of the PO's chat; it applies taps and replies as they arrive."""
     operator = settings.operator
@@ -1080,6 +1093,15 @@ def inbound_job(
     )
     sources = JournalSources(CursorStore(journal, signals), signals)
     open_log = JournalOpen(journal, signals)
+    tool_reshower = ToolHandler(
+        {} if tools is None else tools,
+        signals,
+        outbox,
+        clock,
+        places,
+        max_text=channel.max_text,
+        label_max_chars=settings.handlers.product.button_label_max_chars,
+    )
     opened = OpenCommand(
         open_log,
         clients,
@@ -1090,6 +1112,9 @@ def inbound_job(
         max_text=channel.max_text,
         install_approval=InstallApprovalPresenter(),
         approval_expiry_h=settings.handlers.infrastructure.approval_expiry_h,
+        tools=tools,
+        tool_questions=open_log,
+        tool_reshower=tool_reshower,
     )
     commands = Commands(
         outbox,
@@ -1100,6 +1125,8 @@ def inbound_job(
             clock,
             open_log,
             approval_expiry_h=settings.handlers.infrastructure.approval_expiry_h,
+            tools=tools,
+            tool_questions=open_log,
         ),
         opened,
         goal,
@@ -1108,6 +1135,8 @@ def inbound_job(
         name_max_chars=operator.command_name_max_chars,
         shared=channel.shared,
         ask=ask,
+        tool_names=() if tools is None else tools.keys(),
+        tool_commands=tool_commands,
     )
     replies = Replies(
         JournalReplies(journal, signals, OpStore(journal), channel_name=channel.name),
@@ -1130,6 +1159,7 @@ def inbound_job(
         proposals=proposals,
         expert_turns=turns,
         tools=tools,
+        tool_actions=tool_commands,
     )
     health = HealthSource(OPERATOR_SCOPE, sources, clock, operator.link_unreachable_min)
     service = InboundService(
@@ -1162,6 +1192,7 @@ def goal_command(
     channel: str,
     max_text: int,
     shared_chat: bool = False,
+    tool_names: Collection[str] = (),
 ) -> GoalCommand:
     """Return the /submit command, which journals its submits and replies."""
     submitter = Submitter(
@@ -1177,6 +1208,7 @@ def goal_command(
         places=places,
         max_text=max_text,
         shared_chat=shared_chat,
+        tool_names=tool_names,
     )
 
 

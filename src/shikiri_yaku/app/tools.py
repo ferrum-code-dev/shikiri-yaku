@@ -72,6 +72,30 @@ class ToolSync:
         except Exception as error:
             raise ToolError(str(error)) from error
 
+    async def command(self, text: str, delivery_id: str) -> str:
+        """Send a command under the sync lock, then refresh the tool's items."""
+        try:
+            async with self.lock, asyncio.timeout(self._timeout_s):
+                return await self._tool.command(text, delivery_id)
+        except ToolError:
+            raise
+        except Exception as error:
+            raise ToolError(str(error)) from error
+        finally:
+            await self.sync()
+
+    async def act_locked(
+        self, item_id: str, choice: str, text: str | None, delivery_id: str
+    ) -> str:
+        """Apply an answer while the caller holds the lock through result recording."""
+        try:
+            async with asyncio.timeout(self._timeout_s):
+                return await self._tool.act(item_id, choice, text, delivery_id)
+        except ToolError:
+            raise
+        except Exception as error:
+            raise ToolError(str(error)) from error
+
     async def maintain_link(self) -> None:
         """Supervise the adapter's link without letting it end the Operator."""
         while True:

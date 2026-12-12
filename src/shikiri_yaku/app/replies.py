@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from shikiri_yaku.app.expert_proposals import ExpertProposals
     from shikiri_yaku.app.expert_turns import ExpertTurns
     from shikiri_yaku.app.goal import GoalCommand
+    from shikiri_yaku.app.tool_commands import ToolCommands
     from shikiri_yaku.domain.inbound import Inbound
     from shikiri_yaku.ports import (
         Clock,
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
 
 _ANSWER: Final = "a"
 _DETAILS: Final = "d"
+_TOOL_CONFIRM: Final = "c"
 _CONFIRM: Final = "confirm"
 type ConfirmKey = (
     tuple[Literal["confirm"], PositiveInt] | tuple[Literal["confirm"], PositiveInt, PositiveInt]
@@ -108,6 +110,7 @@ class Replies:
         proposals: ExpertProposals | None = None,
         expert_turns: ExpertTurns | None = None,
         tools: Mapping[str, ToolItems] | None = None,
+        tool_actions: ToolCommands | None = None,
     ) -> None:
         self._log = log
         self._outbox = outbox
@@ -121,11 +124,22 @@ class Replies:
         self._proposals = proposals
         self._expert_turns = expert_turns
         self._tools: Mapping[str, ToolItems] = {} if tools is None else tools
+        self._tool_actions = tool_actions
 
-    async def handle(self, item: Inbound) -> None:
+    async def handle(self, item: Inbound) -> None:  # noqa: C901 -- routes each inbound kind
         # keep: a file outside an Expert room is ignored, even when its caption reads as a command
         if item.kind == InboundKind.FILE:
             return
+        if item.kind == InboundKind.REPLY and self._tool_actions is not None and item.reply_to_ref:
+            origin = self._log.origin(self._channel, item.reply_to_ref)
+            if (
+                origin is not None
+                and origin.signal.kind is Kind.TOOL_QUESTION
+                and origin.purpose == Purpose.QUESTION
+                and item.text
+            ):
+                await self._answer(item, origin, text=item.text)
+                return
         if item.kind == InboundKind.TEXT or item.command is not None:
             await self._commands.handle(item)
             return
@@ -149,7 +163,7 @@ class Replies:
     async def _proposal_tap(self, item: Inbound) -> bool:
         return self._proposals is not None and await self._proposals.tap(item)
 
-    async def _tap(self, item: Inbound, origin: ReplyOrigin) -> None:
+    async def _tap(self, item: Inbound, origin: ReplyOrigin) -> None:  # noqa: C901 -- callback kinds share origin validation
         if not item.data or item.data not in {button.data for button in origin.message.buttons}:
             return
         try:
@@ -164,6 +178,12 @@ class Replies:
                 await self._answer(item, origin, option=options[0])
             elif origin.purpose == Purpose.APPROVAL:
                 await self._confirm(item, origin)
+        elif (
+            verb == _TOOL_CONFIRM
+            and origin.purpose == Purpose.APPROVAL
+            and origin.signal.kind is Kind.TOOL_QUESTION
+        ):
+            await self._tool_answer(item, origin, option=options[0], confirmed=True)
         elif verb == _DETAILS and origin.purpose == Purpose.QUESTION:
             await self._details(item, origin)
         elif verb == STOP_REMINDERS_VERB and origin.purpose == Purpose.NOTICE:
@@ -200,6 +220,9 @@ class Replies:
         text: str | None = None,
     ) -> None:
         signal = origin.signal
+        if signal.kind is Kind.TOOL_QUESTION:
+            await self._tool_answer(item, origin, option=option, text=text)
+            return
         view = await self._open_escalation(item, origin)
         if view is None:
             return
@@ -237,6 +260,82 @@ class Replies:
             label=label,
         )
         await self._resolve(item, origin, payload)
+
+    async def _tool_answer(  # noqa: C901, PLR0911 -- each refusal ends the answer
+        self,
+        item: Inbound,
+        origin: ReplyOrigin,
+        *,
+        option: int | None = None,
+        text: str | None = None,
+        confirmed: bool = False,
+    ) -> None:
+        actions = self._tool_actions
+        reader = self._tools.get(origin.signal.project)
+        if actions is None or reader is None:
+            return
+        if actions.replay(item.id):
+            return
+        if self._goal.replay_tool(item.id):
+            return
+        if not actions.is_open(origin.number):
+            self._queue(
+                origin,
+                Message(f"S{origin.number} · No longer open."),
+                Purpose.NOTICE,
+                key=f"tool-closed:{item.id}",
+            )
+            return
+        try:
+            items = await reader.items()
+        except ToolError:
+            return
+        current = next((entry for entry in items if entry.id == origin.signal.source_id), None)
+        if current is None:
+            self._queue(
+                origin,
+                Message(f"S{origin.number} · No longer open."),
+                Purpose.NOTICE,
+                key=f"tool-closed:{item.id}",
+            )
+            return
+        choice = (
+            next((c for c in current.choices if c.needs_text), None)
+            if option is None
+            else (current.choices[option - 1] if 0 < option <= len(current.choices) else None)
+        )
+        if choice is None:
+            if option is None:
+                self._queue(
+                    origin,
+                    Message(f"S{origin.number} · Choose a button."),
+                    Purpose.NOTICE,
+                    key=f"tool-choose:{item.id}",
+                )
+            return
+        if choice.needs_text and text is None:
+            self._input(item, origin)
+            return
+        if (choice.confirm or choice.task is not None) and not confirmed:
+            detail = (
+                "" if choice.task is None else f"\n{choice.task.component}\n{choice.task.request}"
+            )
+            self._queue(
+                origin,
+                Message(
+                    f"S{origin.number} · Confirm {choice.label}?{detail}",
+                    (Button("Confirm", f"{_TOOL_CONFIRM}:{origin.number}:{option}"),),
+                ),
+                Purpose.APPROVAL,
+                key=f"tool-confirm:{item.id}",
+            )
+            return
+        if choice.task is not None:
+            await self._goal.submit_tool(
+                item, origin.number, choice.label, choice.task.component, choice.task.request
+            )
+            return
+        await actions.act(item, origin, choice, text)
 
     async def _resolve(self, item: Inbound, origin: ReplyOrigin, payload: ResolvePayload) -> None:
         op_id = self._log.intend_resolve(item.id, payload, self._clock.now())

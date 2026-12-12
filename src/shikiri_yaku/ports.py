@@ -1813,6 +1813,8 @@ class SubmitPayload(BaseModel):
     retry_of: int | None = None
     proposal: int | None = None
     mode: str | None = None
+    tool_signal: int | None = None
+    tool_label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1831,6 +1833,12 @@ class SubmitLog(Protocol):
     def intend(self, event_id: int, payload: SubmitPayload, now: datetime) -> SubmitOp:
         """Journal the submit once per inbox event, and return the op as stored."""
         ...
+
+    def intend_tool(
+        self, event_id: int, payload: SubmitPayload, now: datetime
+    ) -> SubmitOp | None: ...
+
+    def by_event(self, event_id: int) -> SubmitOp | None: ...
 
     def get(self, op_id: int) -> SubmitOp | None: ...
 

@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from shikiri_yaku.app.command_reply import queue_command_reply
 from shikiri_yaku.domain.callback import SUBMIT_VERB, decode_callback, submit_data
 from shikiri_yaku.domain.outbound import Purpose, fit
+from shikiri_yaku.domain.secrets import secret_form
 from shikiri_yaku.ports import (
     Button,
     Message,
@@ -17,7 +18,7 @@ from shikiri_yaku.ports import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
 
     from shikiri_yaku.app.submit import Submitter
     from shikiri_yaku.domain.inbound import Inbound
@@ -53,6 +54,7 @@ class GoalCommand:
         places: Places,
         max_text: int,
         shared_chat: bool = False,
+        tool_names: Collection[str] = (),
     ) -> None:
         self._submitter = submitter
         self._log = log
@@ -62,6 +64,7 @@ class GoalCommand:
         self._places = places
         self._max_text = max_text
         self._shared_chat = shared_chat
+        self._tool_names = tool_names
 
     async def handle(self, item: Inbound) -> None:
         component, request = self._parse(item)
@@ -98,6 +101,39 @@ class GoalCommand:
         if op is not None:
             self._report(op)
 
+    async def submit_tool(
+        self, item: Inbound, number: int, label: str, component: str, request: str
+    ) -> None:
+        """Submit a confirmed tool task, refusing unknown components and secret requests."""
+        if component not in self._clients or secret_form([request]) is not None:
+            queue_command_reply(
+                self._outbox,
+                [item.place],
+                "The tool task was refused.",
+                key=f"tool-task-refused:{item.id}",
+                now=self._clock.now(),
+                max_text=self._max_text,
+            )
+            return
+        payload = SubmitPayload(
+            component=component,
+            request=request,
+            place=item.place,
+            tool_signal=number,
+            tool_label=label,
+        )
+        op = await self._submitter.submit_tool(item.id, payload)
+        if op is not None:
+            self._report(op)
+
+    def replay_tool(self, event_id: int) -> bool:
+        """Repeat only the journaled report for a completed tool submission."""
+        op = self._submitter.tool_result(event_id)
+        if op is None:
+            return False
+        self._report(op)
+        return True
+
     def recover(self) -> None:
         """Ask about each request an earlier process left unknown."""
         for op in self._submitter.recover():
@@ -110,7 +146,7 @@ class GoalCommand:
         the text is `/submit <component> <request>`.
         """
         implied = self._places.component_of(item.place)
-        if implied is not None:
+        if implied is not None and implied not in self._tool_names:
             words = (item.text or "").split(maxsplit=1)
             return implied, words[1] if len(words) == _IMPLIED_WORDS else None
         words = (item.text or "").split(maxsplit=_WORDS - 1)
