@@ -316,6 +316,8 @@ More cases, including engine-down signals and clean stops, are in
 - An `agy` Reasoner rung runs no tool but its answer: a hook denies every tool call, so it cannot read
   files, search the web or run commands. agy fails open when the hook times out, and it keeps each
   conversation under `~/.gemini/antigravity-cli/`. See the [reference](docs/reference.md#reasoner-agy).
+  `agy` has no Expert rung: `[expert].ladder` refuses it, because its Expert tools could not be verified
+  as denied.
 - Codex and Muse Reasoner rungs can read any file your user account can read. A Muse Expert rung
   can also read any such file. It cannot write components outside the system temporary directory;
   its protection is the workspace boundary and the absent shell. Components under the system

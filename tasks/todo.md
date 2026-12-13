@@ -29,7 +29,7 @@
 
 ### G3
 
-- [ ] G3. Implement `AgyExpert` in `src/shikiri_yaku/adapters/agents/agy.py` using verified per-turn `.agents/plugins/expert-web/mcp_config.json` and `.agents/hooks.json` allowlist (or fail closed with `expert=None` if G1b's Expert gate failed), add unit tests and update docs, after G2 (supersedes cancelled T-209).
+- [x] G3. Implement `AgyExpert` in `src/shikiri_yaku/adapters/agents/agy.py` using verified per-turn `.agents/plugins/expert-web/mcp_config.json` and `.agents/hooks.json` allowlist (or fail closed with `expert=None` if G1b's Expert gate failed), add unit tests and update docs, after G2 (supersedes cancelled T-209).
 
 ## Acceptance criteria
 - If G1b's Expert safety and MCP gate passed: `AgyExpert` is implemented in `src/shikiri_yaku/adapters/agents/agy.py` and wired into `AGENT` with `sketcher=None`, using verified per-turn `.agents/plugins/expert-web/mcp_config.json` (without touching `~/.gemini/config/mcp_config.json`) and `.agents/hooks.json` allowlist; `tests/unit/test_agy_expert.py` has table-driven offline tests covering first and resumed turn argv, per-turn plugin/hook file generation including turn-2 `event_id` updates, `--add-dir` scope, effort override, session tracking/mismatch, `ExpertAnswer` and `AdminAnswer` validation, scope and conversation-file checks, `expert_web` MCP wiring and web-grant flow, failure/timeout cases, and ladder resume/handoff; `tests/unit/test_composition.py` is updated for the sorted Expert adapter list (`agy, claude, codex, muse`).

@@ -115,11 +115,19 @@ The limits of this rung are these, from the probes of agy 1.5.28:
 - agy reads its own user settings and MCP servers. The probes did not test a user with MCP servers
   configured; a hook that denies `call_mcp_tool` covers them only while the hook works.
 - The rung sets no `trustedWorkspaces`: the probes showed no effect on the hook in a temporary directory.
+- `agy` is not offered as an Expert. The G1b Expert gate failed: a per-turn workspace plugin loads, its
+  `expert_web` tools work, file reads work, and multi-turn `--conversation` resume with a new `event_id`
+  works, and the hook denies write, shell, web-search, subagent and workflow tools, with a hook deny beating
+  an allow rule. But `read_url_content`, `open_browser_url`, `browser_subagent`, `list_dir`, `grep_search` and
+  `find_by_name` never reached the hook, because the model reported them unavailable in every run. Their
+  denial and their allowance are therefore unverified, so the Expert gate is not met.
 
 ### `[expert]`
 
 The optional Expert ladder accepts `adapter:model[:effort]` entries for `claude`, `codex` and `muse`, as the
-Reasoner does.
+Reasoner does. `agy` has no Expert rung: `[expert].ladder` refuses it at start-up. The G1b probes of agy 1.5.28
+did not show that its Expert tools are denied, so no Expert rung was built. See
+[the agy limits](#reasoner-agy).
 `doctor` probes each configured Expert CLI with its version flag. `/expert <question>` requires a
 Telegram forum group and opens a new topic for the conversation, scoped to the component topic or
 all components in General. In a shared group, each configured Expert replies to an unaddressed
