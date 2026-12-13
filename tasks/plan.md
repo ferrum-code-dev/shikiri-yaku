@@ -1,5 +1,86 @@
 # Task plan
 
+## Planned work: Google Antigravity CLI (agy) Expert adapter and `_expert-fs` (T-215)
+
+G4 to G6 implement `AgyExpert` (Google Antigravity CLI as an Expert adapter in `shikiri-yaku`, keeping `sketcher=None`) by pairing the verified G1b workspace plugin and `PreToolUse` allowlist hook with a small read-only, scope-confined filesystem MCP server (`_expert-fs`) so `agy` can explore repositories without shell access.
+
+This plan records the PO decisions resolving the G1b/T-213 blockers:
+1. **Unoffered tools (`read_url_content`, `open_browser_url`, `browser_subagent`)**: accepted as not blocking. In `agy` 1.5.28 headless mode they are not declared to the model and cannot be called, and the strict `PreToolUse` allowlist hook denies every non-allowlisted tool by default if a future `agy` release exposes them.
+2. **Hook-timeout fail-open residual risk**: accepted for `AgyExpert` on the same terms as `AgyRung`. Mitigate with: (a) a fast stdlib-only `PreToolUse` allowlist hook wrapped with a shell fallback emitting a JSON deny decision and exiting 0 on error; (b) `--settings` `permissions.deny` containing `["command(*)", "write_file(*)"]` so shell and file writes stay blocked even on hook timeout; (c) `--settings` `permissions.allow` containing ONLY the exact MCP tool targets for `expert_web` and `expert_fs` (never `--dangerously-skip-permissions`), so `edit_file` and any other MCP servers stay auto-denied by headless mode even on hook timeout. Document the residual timeout risk and `~/.gemini/antigravity-cli/` session/MCP descriptor storage in `README.md` and `docs/reference.md`.
+3. **Repo exploration without shell (`list_dir`, `grep_search`, `find_by_name` are absent in `agy` headless)**: add a small, pure-Python, read-only, scope-confined FastMCP stdio server in `src/shikiri_yaku/adapters/expert_fs.py`, exposed as internal CLI command `shikiri-yaku _expert-fs <dir1> [<dir2> ...]` in `bootstrap.py` (following the exact pattern of `adapters/expert_web.py` and `_expert-web`, naming no agent in `bootstrap.py`, `common.py`, or `settings.py`).
+
+### Rules for every task of this section
+
+- Run the tasks in order, G4 to G6, each after the previous one is integrated. One task, one change.
+- Follow `AGENTS.md` and `docs/design.md`. Do not edit `docs/design.md`; list any places where it is silent or differs in the report.
+- `common.py`, `bootstrap.py`, and `settings.py` name no agent; `registry.py` names agents only by module; agent modules do not import each other (`tests/unit/test_agent_registry.py` must pass untouched).
+- Never weaken import-linter contracts, never pass `--dangerously-skip-permissions`, and never modify `~/.gemini/config/mcp_config.json`.
+- Unit tests run offline with fakes and captured redacted fixtures; never run `agy` or touch the network in unit tests. Only G6 runs live `agy` 1.5.28 smoke probes in isolated temporary directories and cleans up all probe conversations and temporary directories afterwards.
+- Tick only your own line in `tasks/todo.md`. Run `uv run poe check` for code changes (and `git diff --check` for doc/fixture-only changes).
+
+### G4. Add read-only, scope-confined filesystem MCP server (`_expert-fs`) (normal)
+
+Add a pure-Python (no shell subprocesses), read-only, scope-confined FastMCP stdio server in `src/shikiri_yaku/adapters/expert_fs.py`, exposed as the internal CLI command `shikiri-yaku _expert-fs <dir1> [<dir2> ...]` in `src/shikiri_yaku/bootstrap.py` (mirroring `adapters/expert_web.py` and `_expert-web`, naming no agent in `bootstrap.py`, `common.py`, or `settings.py`).
+
+`ExpertFs` confines every operation to the allowed root directories passed on argv (component scope directories plus the conversation directory). It resolves symlinks via `Path.resolve()` and refuses any target path (and skips/refuses symlinked entries) outside the allowed roots, including `..` traversal and symlink escapes. It exposes three MCP tools with bounded output governed by named constants or settings:
+- `list_dir(path: str)`: list directory entries (names and dir/file markers) within allowed roots.
+- `find_files(path: str, pattern: str = "*")`: find files matching a glob pattern within allowed roots (skipping `.git`, capped result count).
+- `grep_search(path: str, query: str, glob: str | None = None)`: search UTF-8 text files (regex or substring, skipping binary files and `.git`, capped matches and line lengths) within allowed roots.
+
+## Acceptance criteria
+- `src/shikiri_yaku/adapters/expert_fs.py` implements pure-Python, read-only `list_dir`, `find_files`, and `grep_search` with bounded output (named constants or settings), `.git` and binary-file skipping, and `Path.resolve()` confinement to the allowed root directories.
+- `src/shikiri_yaku/bootstrap.py` exposes `shikiri-yaku _expert-fs <dir1> [<dir2> ...]` over FastMCP stdio following the `_expert-web` pattern, naming no agent in `bootstrap.py`, `common.py`, or `settings.py`.
+- `tests/unit/test_expert_fs.py` covers scope confinement across multiple allowed roots, `..` traversal refusal, symlink escape refusal (both target path and symlinked children), output bounds/caps, `.git` and binary skipping, and normal `list_dir`, `find_files`, and `grep_search` behavior without subprocesses or network calls.
+- `tests/unit/test_agent_registry.py` and `uv run poe check` pass.
+
+### G5. Implement `AgyExpert`, offline unit tests, and documentation (high)
+
+After G4. Implement `AgyExpert(CliExpert)` in `src/shikiri_yaku/adapters/agents/agy.py` and update `AGENT = AgentAdapter(name="agy", reasoner=AgyRung, expert=AgyExpert)` (`sketcher=None`).
+
+Per-turn setup in `request.directory` (cleaned up automatically when the conversation ends):
+- Write `<request.directory>/.agents/plugins/expert-web/plugin.json` (`{"name": "expert-web"}`).
+- Write `<request.directory>/.agents/plugins/expert-web/mcp_config.json` with two stdio servers:
+  - `expert_web`: `{"command": WEB_COMMAND, "args": self._web_args(request)}` (exposing `web_fetch` as `expert-web_expert_web/web_fetch`).
+  - `expert_fs`: `{"command": WEB_COMMAND, "args": ["_expert-fs", *scope_and_conv_dirs]}` (exposing `list_dir`, `find_files`, `grep_search` under `expert-web_expert_fs`).
+- Write `<request.directory>/.agents/hook.py` and `<request.directory>/.agents/hooks.json` (`PreToolUse`, matcher `"*"`, stdlib-only script wrapped with the fail-closed shell fallback emitting a JSON deny decision and exiting 0 on error):
+  - Allow `finish`.
+  - Allow `read_file` (remembering `agy` reads `~/.gemini/antigravity-cli/mcp/expert-web_*/` descriptors before MCP calls).
+  - Allow `call_mcp_tool` ONLY for `("expert-web_expert_web", "web_fetch")` and `("expert-web_expert_fs", "list_dir" | "find_files" | "grep_search")`.
+  - Deny everything else (`search_web`, `run_command`, `write_file`, `edit_file`, `invoke_subagent`, `run_workflow`, other MCP servers/tools, etc.).
+
+Fixed argv (prompt passed via `-p`, stdin empty, safe for concurrent conversations without mutable shared state on the rung):
+`agy -p <prompt> --output-format json --model <model> [--effort <effort>] --disable-slash-commands --json-schema <schema_file> [--conversation <session>] [--add-dir <dir>...] --settings <settings_json>`
+where `--settings` sets `permissions.deny` to `["command(*)", "write_file(*)"]` and `permissions.allow` to ONLY the four exact MCP targets (`mcp(expert-web_expert_web/web_fetch)`, `mcp(expert-web_expert_fs/list_dir)`, `mcp(expert-web_expert_fs/find_files)`, `mcp(expert-web_expert_fs/grep_search)`), never passing `--dangerously-skip-permissions`.
+
+Parse the JSON envelope (`status == "SUCCESS"`, `conversation_id`, `structured_output`, `duration_seconds`, `usage`), validate `ExpertAnswer` / `AdminAnswer`, and validate session continuity in `_check_session`.
+
+Update `tests/unit/test_composition.py` for the sorted Expert adapter list (`agy, claude, codex, muse`), add table-driven offline unit tests in `tests/unit/test_agy_expert.py`, and update `README.md` and `docs/reference.md` (without editing `docs/design.md`).
+
+## Acceptance criteria
+- `src/shikiri_yaku/adapters/agents/agy.py` implements `AgyExpert(CliExpert)` and exports `AGENT = AgentAdapter(name="agy", reasoner=AgyRung, expert=AgyExpert)` (`sketcher=None`), generating per-turn `.agents/plugins/expert-web/{plugin.json,mcp_config.json}` (`expert_web` and `expert_fs`), `.agents/{hook.py,hooks.json}` (strict allowlist with fail-closed shell fallback), concurrent-safe `-p <prompt>` argv with empty stdin, exact `--settings` `permissions.deny`/`permissions.allow` (never `--dangerously-skip-permissions`), envelope parsing, `ExpertAnswer`/`AdminAnswer` validation, and `_check_session` continuity checks.
+- `tests/unit/test_agy_expert.py` provides table-driven offline tests covering first and resumed turn argv, effort override, per-turn plugin/hook file generation (including turn-2 `event_id` updates and hook script allow/deny decisions), `ExpertAnswer` and `AdminAnswer` validation, session validation/mismatch, scope and conversation-file checks, error/non-zero/timeout shapes, and ladder resume/handoff.
+- `tests/unit/test_composition.py` is updated for the sorted Expert adapter list (`agy, claude, codex, muse`) and accepts `agy:<model>[:<effort>]` in `[expert].ladder`; `tests/unit/test_agent_registry.py` passes untouched.
+- `README.md` and `docs/reference.md` document `agy` Expert support, effort support, `_expert-fs` read-only tools, hook-timeout fail-open residual risk, and `~/.gemini/antigravity-cli/` session and MCP descriptor storage; `docs/design.md` is unchanged.
+- `uv run poe check` passes.
+
+### G6. Run live `agy` 1.5.28 Expert smoke probe and record findings (normal)
+
+After G5. Run a live smoke probe against real `agy` 1.5.28 in isolated temporary directories outside the repository (without modifying `~/.gemini/config/mcp_config.json`) exercising the implemented `AgyExpert` wiring with real `shikiri-yaku _expert-web` and `shikiri-yaku _expert-fs`.
+
+Verify:
+- Real `shikiri-yaku _expert-web` (`web_fetch` grant and ungranted refusal against a temporary journal) and `shikiri-yaku _expert-fs` (`list_dir`, `find_files`, `grep_search`) load via `<cwd>/.agents/plugins/expert-web/` and run through `permissions.allow` + the `PreToolUse` allowlist hook.
+- Multi-turn `--conversation <id>` resume works when `mcp_config.json` is updated with a new `event_id` on turn 2.
+- Valid `ExpertAnswer` JSON is returned while `search_web`, `run_command`, and `write_file` are denied.
+- Record the redacted smoke-probe outcomes and updated Expert verdict in `tests/fixtures/agy/README.md` (and fix any live integration defect uncovered in `agy.py` or `expert_fs.py` with matching offline test coverage if needed).
+- Stop all processes started during probing, remove all temporary probe directories, and delete every probe conversation by exact id with `agy conversations clean --yes <id>` before finishing.
+
+## Acceptance criteria
+- Live smoke probes against real `agy` 1.5.28 verify `shikiri-yaku _expert-web` (`web_fetch` grant/refusal) and `shikiri-yaku _expert-fs` (`list_dir`, `find_files`, `grep_search`) through the workspace plugin, `permissions.allow`, and `PreToolUse` allowlist hook without modifying `~/.gemini/config/mcp_config.json`.
+- Live probes verify multi-turn `--conversation <id>` resume with an updated `event_id` on turn 2, valid `ExpertAnswer` structured JSON output, and denial of `search_web`, `run_command`, and `write_file`.
+- `tests/fixtures/agy/README.md` records the redacted live smoke-probe results, date, `agy` version, and updated Expert verdict; `docs/design.md` is unchanged.
+- All temporary probe directories are removed, started processes are stopped, and all probe conversations are cleaned up by exact id with `agy conversations clean --yes <id>`.
+- `uv run poe check` passes (or `git diff --check` if only documentation/fixtures changed).
+
 ## Planned work: Google Antigravity CLI (agy) adapter (T-206, T-210)
 
 G1 to G3 add Google Antigravity CLI (`agy`) as a Reasoner and, subject to its safety and MCP gate, an Expert agent adapter in `shikiri-yaku`, following the per-agent module architecture used by `claude`, `codex` and `muse`. No sketcher is added (`sketcher=None`).

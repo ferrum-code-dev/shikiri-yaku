@@ -1,5 +1,39 @@
 # Todo
 
+## Planned work: Google Antigravity CLI (agy) Expert adapter and `_expert-fs` (T-215)
+
+### G4
+
+- [ ] G4. Add pure-Python, read-only, scope-confined filesystem MCP server (`src/shikiri_yaku/adapters/expert_fs.py`, `shikiri-yaku _expert-fs` in `bootstrap.py`) and offline unit tests (`tests/unit/test_expert_fs.py`).
+
+## Acceptance criteria
+- `src/shikiri_yaku/adapters/expert_fs.py` implements pure-Python, read-only `list_dir`, `find_files`, and `grep_search` with bounded output (named constants or settings), `.git` and binary-file skipping, and `Path.resolve()` confinement to the allowed root directories.
+- `src/shikiri_yaku/bootstrap.py` exposes `shikiri-yaku _expert-fs <dir1> [<dir2> ...]` over FastMCP stdio following the `_expert-web` pattern, naming no agent in `bootstrap.py`, `common.py`, or `settings.py`.
+- `tests/unit/test_expert_fs.py` covers scope confinement across multiple allowed roots, `..` traversal refusal, symlink escape refusal (both target path and symlinked children), output bounds/caps, `.git` and binary skipping, and normal `list_dir`, `find_files`, and `grep_search` behavior without subprocesses or network calls.
+- `tests/unit/test_agent_registry.py` and `uv run poe check` pass.
+
+### G5
+
+- [ ] G5. Implement `AgyExpert` in `src/shikiri_yaku/adapters/agents/agy.py` with per-turn workspace plugin (`expert_web` + `expert_fs`), `PreToolUse` allowlist hook, offline unit tests (`tests/unit/test_agy_expert.py`, `tests/unit/test_composition.py`), and docs (`README.md`, `docs/reference.md`), after G4.
+
+## Acceptance criteria
+- `src/shikiri_yaku/adapters/agents/agy.py` implements `AgyExpert(CliExpert)` and exports `AGENT = AgentAdapter(name="agy", reasoner=AgyRung, expert=AgyExpert)` (`sketcher=None`), generating per-turn `.agents/plugins/expert-web/{plugin.json,mcp_config.json}` (`expert_web` and `expert_fs`), `.agents/{hook.py,hooks.json}` (strict allowlist with fail-closed shell fallback), concurrent-safe `-p <prompt>` argv with empty stdin, exact `--settings` `permissions.deny`/`permissions.allow` (never `--dangerously-skip-permissions`), envelope parsing, `ExpertAnswer`/`AdminAnswer` validation, and `_check_session` continuity checks.
+- `tests/unit/test_agy_expert.py` provides table-driven offline tests covering first and resumed turn argv, effort override, per-turn plugin/hook file generation (including turn-2 `event_id` updates and hook script allow/deny decisions), `ExpertAnswer` and `AdminAnswer` validation, session validation/mismatch, scope and conversation-file checks, error/non-zero/timeout shapes, and ladder resume/handoff.
+- `tests/unit/test_composition.py` is updated for the sorted Expert adapter list (`agy, claude, codex, muse`) and accepts `agy:<model>[:<effort>]` in `[expert].ladder`; `tests/unit/test_agent_registry.py` passes untouched.
+- `README.md` and `docs/reference.md` document `agy` Expert support, effort support, `_expert-fs` read-only tools, hook-timeout fail-open residual risk, and `~/.gemini/antigravity-cli/` session and MCP descriptor storage; `docs/design.md` is unchanged.
+- `uv run poe check` passes.
+
+### G6
+
+- [ ] G6. Run live smoke probe against real `agy` 1.5.28 in isolated temp dirs verifying `_expert-web`, `_expert-fs`, multi-turn `--conversation` resume, `ExpertAnswer` output, and tool denials, record findings in `tests/fixtures/agy/README.md`, and clean up all probe artifacts, after G5.
+
+## Acceptance criteria
+- Live smoke probes against real `agy` 1.5.28 verify `shikiri-yaku _expert-web` (`web_fetch` grant/refusal) and `shikiri-yaku _expert-fs` (`list_dir`, `find_files`, `grep_search`) through the workspace plugin, `permissions.allow`, and `PreToolUse` allowlist hook without modifying `~/.gemini/config/mcp_config.json`.
+- Live probes verify multi-turn `--conversation <id>` resume with an updated `event_id` on turn 2, valid `ExpertAnswer` structured JSON output, and denial of `search_web`, `run_command`, and `write_file`.
+- `tests/fixtures/agy/README.md` records the redacted live smoke-probe results, date, `agy` version, and updated Expert verdict; `docs/design.md` is unchanged.
+- All temporary probe directories are removed, started processes are stopped, and all probe conversations are cleaned up by exact id with `agy conversations clean --yes <id>`.
+- `uv run poe check` passes (or `git diff --check` if only documentation/fixtures changed).
+
 ## Planned work: Google Antigravity CLI (agy) adapter (T-206, T-210)
 
 ### G1
