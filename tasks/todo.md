@@ -770,3 +770,4 @@ and their § numbers refer to the design before the R6 and R7 rewrites.
 
 - [x] T-204. Add the tool port, configuration, synchronization and presentation.
 - [x] T-205. Add tool answers, commands and recovery.
+- [x] T-214. Fix three defects in tool answers: command replies, unreadable tools, long task confirmations.

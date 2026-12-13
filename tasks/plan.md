@@ -4058,3 +4058,19 @@ Acceptance criteria:
   an open question.
 - A task choice uses the existing submit path and is never submitted twice.
 - `uv run poe check` passes.
+
+## T-214: Fix three defects in tool answers
+
+Fix three defects in tool answers, found with a fake tool. Without configured tools nothing
+changes, and `docs/design.md` is not edited.
+
+Acceptance criteria:
+
+- A reply whose text is a command takes the command route and never reaches `act`.
+- A tap, reply or Confirm on a tool question the tool cannot read tells the PO that the answer
+  was not sent and to try again; the question stays open and nothing is journaled. A Details tap
+  on such a question tells the PO the tool did not answer.
+- A task choice with a request longer than the channel limit shows the component and the whole
+  request in parts within the limit, in order, with Confirm on the last part; the text is
+  screened for a secret before it is split, and Confirm submits the request.
+- One behavior test per defect in `tests/unit/test_tool_answers.py`; `uv run poe check` passes.
