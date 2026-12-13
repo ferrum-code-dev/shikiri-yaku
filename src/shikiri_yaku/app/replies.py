@@ -13,7 +13,7 @@ from shikiri_yaku.domain.callback import (
     decode_callback,
 )
 from shikiri_yaku.domain.inbound import InboundKind
-from shikiri_yaku.domain.outbound import TIME_FORMAT, Purpose, fit, refusal_notice
+from shikiri_yaku.domain.outbound import TIME_FORMAT, Purpose, fit, refusal_notice, split_reply
 from shikiri_yaku.domain.secrets import secret_form
 from shikiri_yaku.domain.signal import Kind
 from shikiri_yaku.ports import (
@@ -137,6 +137,7 @@ class Replies:
                 and origin.signal.kind is Kind.TOOL_QUESTION
                 and origin.purpose == Purpose.QUESTION
                 and item.text
+                and item.command is None
             ):
                 await self._answer(item, origin, text=item.text)
                 return
@@ -289,6 +290,7 @@ class Replies:
         try:
             items = await reader.items()
         except ToolError:
+            self._tool_unreadable(item, origin, "Not sent: the tool did not answer. Try again.")
             return
         current = next((entry for entry in items if entry.id == origin.signal.source_id), None)
         if current is None:
@@ -320,14 +322,11 @@ class Replies:
             detail = (
                 "" if choice.task is None else f"\n{choice.task.component}\n{choice.task.request}"
             )
-            self._queue(
+            self._queue_confirm(
+                item,
                 origin,
-                Message(
-                    f"S{origin.number} · Confirm {choice.label}?{detail}",
-                    (Button("Confirm", f"{_TOOL_CONFIRM}:{origin.number}:{option}"),),
-                ),
-                Purpose.APPROVAL,
-                key=f"tool-confirm:{item.id}",
+                f"S{origin.number} · Confirm {choice.label}?{detail}",
+                f"{_TOOL_CONFIRM}:{origin.number}:{option}",
             )
             return
         if choice.task is not None:
@@ -336,6 +335,28 @@ class Replies:
             )
             return
         await actions.act(item, origin, choice, text)
+
+    def _queue_confirm(self, item: Inbound, origin: ReplyOrigin, text: str, data: str) -> None:
+        # keep: screening the whole text first stops a secret that straddles a cut from passing
+        parts = [text] if secret_form([text]) is not None else split_reply(text, self._max_text)
+        last = len(parts) - 1
+        for index, part in enumerate(parts):
+            buttons = (Button("Confirm", data),) if index == last else ()
+            self._queue(
+                origin,
+                Message(part, buttons),
+                Purpose.APPROVAL,
+                key=f"tool-confirm:{item.id}:{index}",
+            )
+
+    def _tool_unreadable(self, item: Inbound, origin: ReplyOrigin, text: str) -> None:
+        # keep: an unreadable tool journals nothing, so only this notice tells the PO
+        self._queue(
+            origin,
+            Message(f"S{origin.number} · {text}"),
+            Purpose.NOTICE,
+            key=f"tool-unreadable:{item.id}",
+        )
 
     async def _resolve(self, item: Inbound, origin: ReplyOrigin, payload: ResolvePayload) -> None:
         op_id = self._log.intend_resolve(item.id, payload, self._clock.now())
@@ -418,6 +439,11 @@ class Replies:
             try:
                 items = await reader.items()
             except ToolError:
+                self._tool_unreadable(
+                    item,
+                    origin,
+                    "The tool did not answer, so the details are not shown. Try again.",
+                )
                 return
             current = next((entry for entry in items if entry.id == origin.signal.source_id), None)
             if current is not None:

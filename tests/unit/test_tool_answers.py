@@ -106,7 +106,10 @@ class AnswerHarness:
             signal_number=self.number,
             place=telegram_place(1001),
             purpose=Purpose.QUESTION,
-            body=Message("question", (Button("yes", f"a:{self.number}:1"),)),
+            body=Message(
+                "question",
+                (Button("yes", f"a:{self.number}:1"), Button("Details", f"d:{self.number}")),
+            ),
             notice_key="question",
             now=NOW,
         )
@@ -199,10 +202,94 @@ def test_confirm_and_reply_answer(make_answer: Callable[[ToolChoice], AnswerHarn
         place=telegram_place(1001),
         message_ref="1001/77",
         reply_to_ref="1001/55",
-        text="/answer",
+        text="forty-two",
     )
     asyncio.run(other.replies.handle(reply))
-    assert other.tool.acts == [("q", "input", "/answer")]
+    assert other.tool.acts == [("q", "input", "forty-two")]
+
+
+def test_reply_that_is_a_command_never_reaches_the_tool(
+    make_answer: Callable[[ToolChoice], AnswerHarness],
+) -> None:
+    h = make_answer(ToolChoice("input", "Input", needs_text=True))
+    reply = Inbound(
+        id=103,
+        key="103",
+        kind=InboundKind.REPLY,
+        sender="1001",
+        place=telegram_place(1001),
+        message_ref="1001/77",
+        reply_to_ref="1001/55",
+        text="/help",
+    )
+    asyncio.run(h.replies.handle(reply))
+    assert h.tool.acts == []
+    assert h.actions.is_open(h.number)
+    assert h.h.outbox.pending()
+
+
+@pytest.mark.parametrize("action", ["tap", "reply", "confirm", "details"])
+def test_unreadable_tool_tells_the_po_and_keeps_the_question_open(
+    make_answer: Callable[[ToolChoice], AnswerHarness], action: str
+) -> None:
+    choice = ToolChoice("input", "Input", needs_text=True)
+    if action == "confirm":
+        choice = ToolChoice("go", "Go", confirm=True)
+    elif action != "reply":
+        choice = ToolChoice("go", "Go")
+    h = make_answer(choice)
+    ref, data = "1001/55", f"a:{h.number}:1"
+    if action == "confirm":
+        h.tap(100)
+        ref, data = h.deliver_prompt()
+    h.tool.failure = True
+    before = len(h.h.outbox.pending())
+    if action == "reply":
+        reply = Inbound(
+            id=101,
+            key="101",
+            kind=InboundKind.REPLY,
+            sender="1001",
+            place=telegram_place(1001),
+            message_ref="1001/77",
+            reply_to_ref="1001/55",
+            text="42",
+        )
+        asyncio.run(h.replies.handle(reply))
+    elif action == "details":
+        h.tap(101, f"d:{h.number}")
+    else:
+        h.tap(101, data, ref)
+    assert h.tool.acts == []
+    assert h.actions.is_open(h.number)
+    assert len(h.h.outbox.pending()) == before + 1
+
+
+@pytest.mark.parametrize("secret", [False, True])
+def test_long_task_request_is_split_and_confirmed_in_order(
+    make_answer: Callable[[ToolChoice], AnswerHarness], *, secret: bool
+) -> None:
+    request = "step " * 1000
+    if secret:
+        # keep: the key straddles the first cut, so screening each part alone would miss it
+        request = f"{'x' * 4060}123456789:{'A' * 35}{'x' * 940}"
+    h = make_answer(ToolChoice("task", "Task", task=TaskRequest("api", request)))
+    h.tap(100)
+    parts = h.h.outbox.pending()
+    texts = [part.message.text for part in parts]
+    if secret:
+        assert all("123456789:" not in text for text in texts)
+        assert len(parts) == 1
+        return
+    assert len(texts) > 1
+    assert all(len(text) <= MESSAGE_TEXT_LIMIT for text in texts)
+    assert [len(part.message.buttons) for part in parts] == [0] * (len(parts) - 1) + [1]
+    assert " ".join(texts).split()[-len(request.split()) :] == request.split()
+    for part in parts:
+        h.h.outbox.confirm(part.message_id, f"1001/{part.message_id}")
+    last = parts[-1]
+    h.tap(101, last.message.buttons[0].data, f"1001/{last.message_id}")
+    assert h.client.requests == [request]
 
 
 def test_issued_act_is_unknown_after_restart(
