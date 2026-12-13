@@ -2087,6 +2087,11 @@ def test_composing_an_upgraded_journal_marks_its_stop_button_copies_standing(
             "fake",
             "adapter 'fake' has no expert rung; the adapters with one are claude, codex, muse",
         ),
+        (
+            "expert",
+            "agy",
+            "adapter 'agy' has no expert rung; the adapters with one are claude, codex, muse",
+        ),
     ],
 )
 def test_a_ladder_that_names_an_adapter_without_its_rung_is_refused_before_anything_opens(
