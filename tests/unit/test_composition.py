@@ -2081,7 +2081,7 @@ def test_composing_an_upgraded_journal_marks_its_stop_button_copies_standing(
 @pytest.mark.parametrize(
     ("section", "adapter", "problem"),
     [
-        ("reasoner", "fake", "unknown adapter 'fake'; the adapters are claude, codex, muse"),
+        ("reasoner", "fake", "unknown adapter 'fake'; the adapters are agy, claude, codex, muse"),
         (
             "expert",
             "fake",

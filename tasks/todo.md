@@ -18,7 +18,7 @@
 
 ### G2
 
-- [ ] G2. Implement `AgyRung` in `src/shikiri_yaku/adapters/agents/agy.py` (with scratch `.agents/hooks.json` and verified `--settings`), register `agy` in `registry.py`, add unit tests and update docs, after G1b (supersedes cancelled T-208).
+- [x] G2. Implement `AgyRung` in `src/shikiri_yaku/adapters/agents/agy.py` (with scratch `.agents/hooks.json` and verified `--settings`), register `agy` in `registry.py`, add unit tests and update docs, after G1b (supersedes cancelled T-208).
 
 ## Acceptance criteria
 - `src/shikiri_yaku/adapters/agents/agy.py` implements `AgyRung` (creating the per-call scratch `.agents/hooks.json` and verified `--settings`) and exports `AGENT = AgentAdapter(name="agy", reasoner=AgyRung, expert=None)`, and `src/shikiri_yaku/adapters/agents/registry.py` registers `agy` by module only; `tests/unit/test_agent_registry.py` passes untouched.

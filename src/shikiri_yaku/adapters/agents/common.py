@@ -186,6 +186,7 @@ class CliRung(ABC):
         with tempfile.TemporaryDirectory(dir=self._scratch_root) as scratch:
             scratch_dir = Path(scratch)
             (scratch_dir / SCHEMA_FILE).write_text(BLOCKER_SCHEMA, encoding="utf-8")
+            self._prepare_scratch(scratch_dir)
             result = await self._execute(self._argv(prompt, scratch_dir), scratch_dir)
             try:
                 return self._answer(result, scratch_dir)
@@ -203,6 +204,10 @@ class CliRung(ABC):
     def _check_exit(self, result: CommandResult) -> None:
         if result.returncode != 0:
             self._fail(f"the call exited with code {result.returncode}")
+
+    # keep: the CLI reads its own config from the directory it runs in, so the rung writes it first
+    def _prepare_scratch(self, scratch: Path) -> None:  # noqa: B027 -- default writes nothing
+        pass
 
     def _fail(self, reason: str) -> NoReturn:
         message = f"{self.name} gave no usable answer: {reason}"
