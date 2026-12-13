@@ -82,7 +82,7 @@ ladder = ["claude:<model>:<effort>", "codex:<model>"]
 Replace the placeholders with model and effort values that the installed CLI accepts.
 
 - `ladder` is required when the section is present. It lists one or more rungs in fallback order. Each rung is `adapter:model` or `adapter:model:effort`.
-- The adapter must be `claude`, `codex` or `muse`. The model and effort must be non-empty strings. Effort is optional. Claude and Muse receive it. Codex ignores it.
+- The adapter must be `agy`, `claude`, `codex` or `muse`. The model and effort must be non-empty strings. Effort is optional. Agy, Claude and Muse receive it. Codex ignores it.
 - The local CLI for every rung must be installed and runnable.
 - The numeric settings are optional positive integers.
 
@@ -90,6 +90,31 @@ Replace the placeholders with model and effort values that the installed CLI acc
 | --- | ---: | --- | ---: |
 | `timeout_s` | 120 | `max_parallel` | 2 |
 | `cooldown_min` | 5 | `input_max_chars` | 4000 |
+
+#### Reasoner `agy`
+
+`agy` runs the Google Antigravity CLI headless with no tool but its answer. Use the base model id, such as
+`gemini-4-neon`, and set the effort in the rung: `--effort` takes `low`, `medium` or `high`, which are the
+levels the probes ran. A model id that already names an effort, such as `gemini-4-neon-low`, cannot be
+combined with `--effort`, and agy fails the call. Each call runs in its own scratch directory, which holds
+`.agents/hooks.json`, the hook script and the schema. The hook allows only the terminal answer step and
+denies every other tool step. The call also passes `permissions.deny` rules for `command(*)`,
+`write_file(*)` and `read_file(*)`; the hook is what stops `search_web`, `invoke_subagent`,
+`run_workflow` and `edit_file`, which the rules do not match. If the hook script crashes, its command
+prints a deny instead. `doctor` runs `agy --version` and makes no model call.
+
+The limits of this rung are these, from the probes of agy 1.5.28:
+
+- agy fails open when a hook times out: the call then runs, and a web search, subagent or workflow can
+  run with it. agy also fails open on a non-zero exit, a missing command, non-JSON output and an unknown
+  decision (probed with hooks that had no fallback). The rung's fallback prints the deny for a non-zero
+  exit and for a missing command; it cannot stop a timeout.
+- Each call creates an agy conversation. agy keeps it under `~/.gemini/antigravity-cli/`, with a database
+  per conversation and a transcript under `brain/`, and nothing removes it automatically. Remove them with
+  `agy conversations clean <id>`. Conversation ids are in the call's JSON output.
+- agy reads its own user settings and MCP servers. The probes did not test a user with MCP servers
+  configured; a hook that denies `call_mcp_tool` covers them only while the hook works.
+- The rung sets no `trustedWorkspaces`: the probes showed no effect on the hook in a temporary directory.
 
 ### `[expert]`
 
@@ -620,5 +645,6 @@ Keep the instance directory private. Back it up with the same care as other oper
 - The Reasoner is optional. It uses configured local agent CLIs. Without one, escalations that need a model assessment go to the Product Owner.
 - If every configured Reasoner rung fails, the escalation still goes to the Product Owner, with a note and a Reasoner health signal.
 - A Claude rung gets no file-reading tool, only the web and package lookups its adapter lists. A Codex rung's read-only sandbox stops writes but not reads. Its model can read any file your user account can read.
+- An agy rung allows only its answer step through its hook. A hook that times out lets the call run, so a web search, subagent or workflow can run then. agy keeps each conversation under `~/.gemini/antigravity-cli/`, where nothing removes it automatically.
 - A Muse rung's read-only profile denies writes but not reads. It has no shell, web tool or reminder, and its model can read any file your user account can read.
 - Automatic quota waits are limited to 24 hours by default (`quota_wait_max_h`). Retries are limited to one per day (`retry_budget_per_day`). Engine restarts are limited to one per component per hour (`restart_budget_per_hour`). You can change these values in the configuration.

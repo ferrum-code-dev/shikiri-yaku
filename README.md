@@ -46,7 +46,7 @@ tool after the owner approves the exact command. Forwarding means one tap applie
   `shikiru init` has set up.
 - A Telegram bot token from [BotFather](https://t.me/BotFather). Keep it private. The bot uses long
   polling, so do not configure a webhook.
-- Optional: local agent CLIs (`claude`, `codex` and/or `muse`) for a Reasoner ladder.
+- Optional: local agent CLIs (`agy`, `claude`, `codex` and/or `muse`) for a Reasoner ladder.
 
 `doctor` fails on a Shikiru older than this release's minimum, and names that minimum.
 
@@ -313,6 +313,9 @@ More cases, including engine-down signals and clean stops, are in
   can act.
 - Components must be local Shikiru project directories. Telegram is the only chat channel.
 - The Reasoner is optional. Without it, or when every rung fails, escalations go to the PO.
+- An `agy` Reasoner rung runs no tool but its answer: a hook denies every tool call, so it cannot read
+  files, search the web or run commands. agy fails open when the hook times out, and it keeps each
+  conversation under `~/.gemini/antigravity-cli/`. See the [reference](docs/reference.md#reasoner-agy).
 - Codex and Muse Reasoner rungs can read any file your user account can read. A Muse Expert rung
   can also read any such file. It cannot write components outside the system temporary directory;
   its protection is the workspace boundary and the absent shell. Components under the system
