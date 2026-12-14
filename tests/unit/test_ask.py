@@ -48,7 +48,7 @@ from shikiri_yaku.ports import (
     PlaceGoneError,
     ShikiruTask,
 )
-from tests.support.attachments import FakeDownloads
+from tests.support.attachments import FakeDownloads, FakeRenderer
 from tests.support.expert_proposals import expert_proposals
 from tests.support.places import FixedPlaces
 from tests.support.rooms import FakeRooms, FakeSharedChat
@@ -209,12 +209,11 @@ class Harness:
             ending=self.ending,
             downloads=FakeDownloads(),
             sketches=ExpertSketches(
-                None,
+                FakeRenderer(),
                 self.outbox,
                 Clock(),
                 directory=path,
                 rooms=self.topics,
-                outbox_interval_s=1,
             ),
             proposals=expert_proposals(
                 self.database,

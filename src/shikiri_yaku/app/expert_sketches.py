@@ -1,98 +1,136 @@
-"""Sketches: the picture an Expert answer asks for, drawn once and sent to the answer's room."""
+"""Validate and deliver the drawings in Expert answers."""
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Final
+from xml.etree import ElementTree as ET
 
-from shikiri_yaku.app.expert_files import move_sketch
 from shikiri_yaku.app.expert_runs import conversation_directory
 from shikiri_yaku.app.expert_turns import queue_expert_notice
 from shikiri_yaku.domain.outbound import Purpose
 from shikiri_yaku.domain.secrets import secret_form
 from shikiri_yaku.ports import Message, SketchError
+from shikiri_yaku.settings import EXPERT_SKETCH_MAX_DIMENSION, EXPERT_SVG_MAX_BYTES
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from shikiri_yaku.domain.expert import ConversationRecord
     from shikiri_yaku.domain.place import Place
-    from shikiri_yaku.ports import Clock, Outbox, Rooms, Sketcher
+    from shikiri_yaku.ports import Clock, Outbox, Rooms, SketchRenderer
 
-DRAWING: Final = "Drawing the sketch…"
-NO_CODEX: Final = "No Codex rung is in expert.ladder, so the sketch was not drawn."
-WITHHELD: Final = "The sketch description was withheld by secret protection."
-NOT_DRAWN: Final = "The sketch was not drawn: {reason}"
-NOT_SAVED: Final = "The sketch was drawn, but it could not be saved in this conversation's files."
-INTERRUPTED: Final = "The sketch was not drawn: the bot restarted before it was finished."
+FORBIDDEN_MARKUP: Final = ("<!", "<?")
+SVG_NS: Final = "{http://www.w3.org/2000/svg}"
+ELEMENTS: Final = frozenset(
+    {
+        "svg",
+        "g",
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "polyline",
+        "polygon",
+        "path",
+        "text",
+        "tspan",
+        "title",
+        "desc",
+    }
+)
+ATTRIBUTES: Final = frozenset(
+    {
+        "width",
+        "height",
+        "viewBox",
+        "x",
+        "y",
+        "x1",
+        "x2",
+        "y1",
+        "y2",
+        "cx",
+        "cy",
+        "r",
+        "rx",
+        "ry",
+        "d",
+        "points",
+        "fill",
+        "fill-opacity",
+        "fill-rule",
+        "stroke",
+        "stroke-width",
+        "stroke-opacity",
+        "stroke-linecap",
+        "stroke-linejoin",
+        "stroke-dasharray",
+        "opacity",
+        "transform",
+        "font-family",
+        "font-size",
+        "font-weight",
+        "font-style",
+        "text-anchor",
+        "dominant-baseline",
+        "id",
+        "version",
+    }
+)
+DIMENSION: Final = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?)(?:px)?")
+WITHHELD: Final = "The sketch was withheld by secret protection."
+NOT_DRAWN: Final = "The sketch could not be rendered."
+NOT_SAVED: Final = "The sketch could not be saved in this conversation's files."
 
 
 def sketch_key(event_id: int) -> str:
-    """Return the notice key of an answer's sketch; a message under it means it was tried."""
+    """Return the notice key of an answer's sketch."""
     return f"expert:sketch:{event_id}"
 
 
-def progress_key(event_id: int) -> str:
-    return f"{sketch_key(event_id)}:progress"
-
-
 class ExpertSketches:
-    """Draws the sketch an answer asks for and sends it to the answer's room as a photo.
-
-    A turn delivered again draws nothing, because the sketch's notice key is already journaled.
-    A refusal or a failure is a notice under the same key. The picture is moved into the
-    conversation's files, so the tasks submitted later name it too.
-    """
+    """Validate, render and journal the sketch of an Expert answer once."""
 
     def __init__(
         self,
-        sketcher: Sketcher | None,
+        renderer: SketchRenderer,
         outbox: Outbox,
         clock: Clock,
         *,
         directory: Path,
         rooms: Rooms,
-        outbox_interval_s: float,
         known_secrets: tuple[str, ...] = (),
     ) -> None:
-        self._sketcher = sketcher
+        self._renderer = renderer
         self._outbox = outbox
         self._clock = clock
         self._directory = directory
         self._rooms = rooms
-        self._outbox_interval_s = outbox_interval_s
         self._known_secrets = tuple(secret for secret in known_secrets if secret)
 
-    async def draw(self, conversation: ConversationRecord, event_id: int, description: str) -> None:
+    async def draw(self, conversation: ConversationRecord, event_id: int, svg: str) -> None:
         key = sketch_key(event_id)
         if conversation.room is None or self._outbox.notice_queued(key):
             return
         place = self._rooms.place(conversation.room)
-        if self._sketcher is None:
-            self._notice(place, NO_CODEX, key, conversation.id)
-            return
-        if self._withheld(description):
+        if self._withheld([svg]):
             self._notice(place, WITHHELD, key, conversation.id)
             return
-        queue_expert_notice(
-            self._outbox,
-            self._clock,
-            place,
-            DRAWING,
-            key=progress_key(event_id),
-            slot=key,
-            conversation_id=conversation.id,
-        )
-        if not await self._await_sent(progress_key(event_id)):
+        try:
+            texts = _validate(svg)
+            if self._withheld(texts):
+                self._notice(place, WITHHELD, key, conversation.id)
+                return
+            png = self._renderer.render(svg)
+        except ValueError, SketchError:
+            self._notice(place, NOT_DRAWN, key, conversation.id)
             return
         try:
-            drawn = await self._sketcher.draw(description)
-        except SketchError as error:
-            self._notice(place, NOT_DRAWN.format(reason=error), key, conversation.id)
-            return
-        try:
-            picture = move_sketch(
-                conversation_directory(self._directory, conversation.id), event_id, drawn
-            )
+            folder = conversation_directory(self._directory, conversation.id) / "files"
+            folder.mkdir(parents=True, exist_ok=True)
+            picture = (folder / f"sketch-{event_id}.png").absolute()
+            picture.write_bytes(png)
         except OSError:
             self._notice(place, NOT_SAVED, key, conversation.id)
             return
@@ -107,25 +145,9 @@ class ExpertSketches:
             conversation_id=conversation.id,
         )
 
-    def recover(self) -> None:
-        """Replace the progress message of each drawing a restart interrupted, and say so.
-
-        Nothing draws again after a restart, so the interrupted sketch gets its notice, which
-        takes the progress message's slot and so deletes it.
-        """
-        self._outbox.recover_interrupted_drawings(Message(INTERRUPTED), self._clock.now())
-
-    async def _await_sent(self, key: str) -> bool:
-        """Wait for delivery; a permanently refused progress message prevents the drawing."""
-        while not self._outbox.sent(key):
-            if self._outbox.settled(key):
-                return False
-            await self._clock.sleep(self._outbox_interval_s)
-        return True
-
-    def _withheld(self, description: str) -> bool:
-        return secret_form([description]) is not None or any(
-            secret in description for secret in self._known_secrets
+    def _withheld(self, texts: list[str]) -> bool:
+        return secret_form(texts) is not None or any(
+            secret in text for secret in self._known_secrets for text in texts
         )
 
     def _notice(self, place: Place, text: str, key: str, conversation_id: int) -> None:
@@ -138,3 +160,36 @@ class ExpertSketches:
             slot=key,
             conversation_id=conversation_id,
         )
+
+
+def _validate(svg: str) -> list[str]:
+    if len(svg.encode("utf-8")) > EXPERT_SVG_MAX_BYTES or any(
+        mark in svg for mark in FORBIDDEN_MARKUP
+    ):
+        raise ValueError
+    try:
+        root = ET.fromstring(svg)  # noqa: S314
+    except ET.ParseError:
+        raise ValueError from None
+    if root.tag != SVG_NS + "svg":
+        raise ValueError
+    for name in ("width", "height"):
+        dimension = root.get(name, "")
+        if (
+            not DIMENSION.fullmatch(dimension)
+            or not 0 < float(dimension.removesuffix("px")) <= EXPERT_SKETCH_MAX_DIMENSION
+        ):
+            raise ValueError
+    texts: list[str] = []
+    for element in root.iter():
+        if not element.tag.startswith(SVG_NS) or element.tag[len(SVG_NS) :] not in ELEMENTS:
+            raise ValueError
+        for name, value in element.attrib.items():
+            if name not in ATTRIBUTES or any(
+                char in value for char in ("\\", "(", ")", ":", "/", "@")
+            ):
+                raise ValueError
+            texts.append(value)
+        texts.extend((element.text or "", element.tail or ""))
+    texts.append("".join(root.itertext()))
+    return texts

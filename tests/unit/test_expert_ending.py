@@ -42,7 +42,7 @@ from shikiri_yaku.ports import (
     Sender,
     ShikiruTask,
 )
-from tests.support.attachments import FakeDownloads
+from tests.support.attachments import FakeDownloads, FakeRenderer
 from tests.support.copies import Platform
 from tests.support.copies import deliver as deliver_copies
 from tests.support.event_numbers import number_next_event
@@ -219,12 +219,11 @@ class Harness:
             ),
             downloads=FakeDownloads(),
             sketches=ExpertSketches(
-                None,
+                FakeRenderer(),
                 self.outbox,
                 self.clock,
                 directory=path,
                 rooms=self.topics,
-                outbox_interval_s=1,
             ),
             max_text=MESSAGE_TEXT_LIMIT,
             max_file_bytes=DOWNLOAD_LIMIT_BYTES,

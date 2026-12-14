@@ -45,7 +45,7 @@ from shikiri_yaku.journal.final_edits import JournalFinalEdits
 from shikiri_yaku.journal.migrations import MIGRATIONS
 from shikiri_yaku.journal.replies import JournalReplies
 from shikiri_yaku.ports import Ack, AckStatus, Button, Message
-from tests.support.attachments import FakeDownloads
+from tests.support.attachments import FakeDownloads, FakeRenderer
 from tests.support.expert_proposals import expert_proposals
 from tests.support.places import FixedPlaces
 from tests.support.rooms import GROUP, FakeRooms
@@ -276,9 +276,7 @@ def _service(
         ),
         proposals=proposals,
         downloads=FakeDownloads(),
-        sketches=ExpertSketches(
-            None, outbox, clock, directory=directory, rooms=rooms, outbox_interval_s=1
-        ),
+        sketches=ExpertSketches(FakeRenderer(), outbox, clock, directory=directory, rooms=rooms),
         admins=admins,
     )
     replies = Replies(

@@ -61,7 +61,7 @@ from shikiri_yaku.journal.schedule import JournalSchedule
 from shikiri_yaku.journal.submits import JournalSubmits
 from shikiri_yaku.journal.topics import TopicStore
 from shikiri_yaku.ports import Ack, AckStatus, Button, Message
-from tests.support.attachments import FakeDownloads
+from tests.support.attachments import FakeDownloads, FakeRenderer
 from tests.support.expert_proposals import expert_proposals
 from tests.unit import test_ask, test_replies
 
@@ -355,7 +355,7 @@ class _Operator:
             proposals=proposals,
             downloads=FakeDownloads(),
             sketches=ExpertSketches(
-                None, self.outbox, self.clock, directory=directory, rooms=rooms, outbox_interval_s=1
+                FakeRenderer(), self.outbox, self.clock, directory=directory, rooms=rooms
             ),
         )
         self.goal = GoalCommand(

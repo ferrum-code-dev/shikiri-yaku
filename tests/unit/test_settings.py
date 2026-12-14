@@ -320,3 +320,11 @@ def test_a_long_poll_that_outlasts_the_call_timeout_is_rejected(tmp_path: Path) 
         load_settings(_write(tmp_path, config))
 
     assert "'telegram_poll_wait_s'" in str(raised.value)
+
+
+def test_existing_sketch_timeout_configuration_still_loads(tmp_path: Path) -> None:
+    settings = load_settings(
+        _write(tmp_path, _MINIMAL + _ADMIN_EXPERT + "sketch_timeout_s = 180\n")
+    )
+    assert settings.expert is not None
+    assert settings.expert.sketch_timeout_s == 180

@@ -9,7 +9,6 @@ from shikiri_yaku.ports import ChannelRefusedError, ChannelUnavailableError, Ske
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from pathlib import Path
 
 PNG: Final = b"\x89PNG\r\n\x1a\n" + b"fake picture"
 REFUSAL: Final = "fake refusal"
@@ -41,21 +40,18 @@ class FakeDownloads:
         return self.files[file_id]
 
 
-class FakeSketcher:
-    """Draws by writing a PNG to `made`, or fails with `error` when it is set."""
+class FakeRenderer:
+    """Returns a fake PNG, or refuses the drawing."""
 
-    def __init__(self, made: Path, *, error: str | None = None) -> None:
-        self.made = made
-        self.error = error
-        self.descriptions: list[str] = []
+    def __init__(self, *, fail: bool = False) -> None:
+        self.fail = fail
+        self.drawings: list[str] = []
 
-    async def draw(self, description: str) -> Path:
-        self.descriptions.append(description)
-        if self.error is not None:
-            raise SketchError(self.error)
-        self.made.parent.mkdir(parents=True, exist_ok=True)
-        self.made.write_bytes(PNG)
-        return self.made
+    def render(self, svg: str) -> bytes:
+        self.drawings.append(svg)
+        if self.fail:
+            raise SketchError
+        return PNG
 
 
 class HeldDownloads(FakeDownloads):
@@ -70,17 +66,3 @@ class HeldDownloads(FakeDownloads):
         self.started.set()
         await self.release.wait()
         return await super().fetch(file_id)
-
-
-class HeldSketcher(FakeSketcher):
-    """Starts a drawing and finishes it only once `release` is set."""
-
-    def __init__(self, made: Path) -> None:
-        super().__init__(made)
-        self.started = asyncio.Event()
-        self.release = asyncio.Event()
-
-    async def draw(self, description: str) -> Path:
-        self.started.set()
-        await self.release.wait()
-        return await super().draw(description)

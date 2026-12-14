@@ -20,6 +20,8 @@ from shikiri_yaku.domain.classification import Assessment, CallRecord, Verdict
 from shikiri_yaku.domain.expert import AdminAnswer, ExpertAnswer, ExpertResult, ExpertSession
 from shikiri_yaku.ports import CommandError, CommandResult, ExpertError, ReasonerError
 from shikiri_yaku.settings import (
+    EXPERT_SKETCH_MAX_DIMENSION,
+    EXPERT_SVG_MAX_BYTES,
     EXPERT_WEB_MAX_BYTES,
     EXPERT_WEB_MAX_REDIRECTS,
     EXPERT_WEB_TIMEOUT_S,
@@ -35,7 +37,6 @@ if TYPE_CHECKING:
         ExpertCommandRunner,
         ExpertRung,
         ReasonerRung,
-        Sketcher,
     )
 
 SCHEMA_FILE: Final = "schema.json"
@@ -55,8 +56,12 @@ _PLANNING_PROMPT: Final = (
     "decomposition into follow-up tasks. Leave it false for a clear, small change.\n"
 )
 _SKETCH_PROMPT: Final = (
-    "Set `image` to a short description of a picture to draw for the Product Owner only when they "
-    "ask for a sketch or a picture; use null otherwise.\n"
+    "Set `image` to a self-contained SVG drawing with explicit pixel width and height when the "
+    "Product Owner asks for a sketch or picture; use null otherwise. Use basic SVG shapes and "
+    "text with presentation attributes; do not use stylesheets, style attributes, transforms, "
+    "references, external resources, declarations, or processing instructions. "
+    f"Use at most {EXPERT_SVG_MAX_BYTES} UTF-8 bytes and dimensions at most "
+    f"{EXPERT_SKETCH_MAX_DIMENSION} pixels.\n"
 )
 _FILES_PROMPT: Final = (
     "Set a task's `files` to the names, from the list of files, that the task needs; use an empty "
@@ -383,10 +388,8 @@ class AgentAdapter:
     """What an agent module offers the composition: its name and a factory for each rung kind.
 
     An agent without an Expert rung has no `expert` factory; a ladder that names it is refused.
-    `sketcher` is set by an agent that can draw pictures; the composition uses the first such rung.
     """
 
     name: str
     reasoner: Callable[..., ReasonerRung]
     expert: Callable[..., ExpertRung] | None
-    sketcher: Callable[..., Sketcher] | None = None

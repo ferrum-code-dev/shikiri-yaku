@@ -10,7 +10,6 @@ from pydantic import TypeAdapter
 
 from shikiri_yaku.domain.outbound import (
     SKETCH_PHOTO_REFUSED,
-    SKETCH_PROGRESS_REFUSED,
     Purpose,
     message_label,
     refusal_notice,
@@ -265,20 +264,8 @@ class MessageStore:
                 "UPDATE messages SET delivery = ?, body = NULL, refusal = ? WHERE id = ?",
                 (Delivery.REFUSED, reason, message_id),
             )
-            # keep: an Expert notice takes its slot, so a refused sketch photo replaces its progress
             expert = row["purpose"] == Purpose.EXPERT and row["slot"] is not None
-            sketch_photo = expert and _is_photo(row["body"])
-            sketch_progress = (
-                expert
-                and row["notice_key"] is not None
-                and row["notice_key"].startswith("expert:sketch:")
-                and row["notice_key"].endswith(":progress")
-            )
-            refusal_text = None
-            if sketch_photo:
-                refusal_text = SKETCH_PHOTO_REFUSED
-            elif sketch_progress:
-                refusal_text = SKETCH_PROGRESS_REFUSED
+            refusal_text = SKETCH_PHOTO_REFUSED if expert and _is_photo(row["body"]) else None
             self._notify_refusal(
                 row,
                 reason,
