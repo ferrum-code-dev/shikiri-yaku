@@ -180,7 +180,14 @@ class MuseExpert(CliExpert):
                 raise ExpertError(msg)
 
     @override
-    def _prepare(self, session: str | None, prompt: str, schema_file: Path) -> tuple[str, str]:
+    def _prepare(
+        self,
+        request: ExpertRequest,
+        session: str | None,
+        prompt: str,
+        schema_file: Path,
+    ) -> tuple[str, str]:
+        del request
         (schema_file.parent / PROMPT_FILE).write_text(prompt, encoding="utf-8")
         return session or str(uuid4()), ""
 
@@ -189,6 +196,7 @@ class MuseExpert(CliExpert):
         self,
         request: ExpertRequest,
         session: str | None,
+        prompt: str,
         schema: str,
         schema_file: Path,
         answer_file: Path,

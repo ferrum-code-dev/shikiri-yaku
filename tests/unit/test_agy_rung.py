@@ -32,7 +32,11 @@ _MODEL: Final = "gemini-4-neon"
 _TIMEOUT_S: Final = 120
 _INPUT_MAX_CHARS: Final = 4000
 _FACTS: Final = ["OS: macOS 15", "package managers: brew"]
-_DENY_SETTINGS: Final = {"permissions": {"deny": ["command(*)", "write_file(*)", "read_file(*)"]}}
+_DENY_SETTINGS: Final = {
+    "permissions": {
+        "deny": ["command(*)", "write_file(*)", "read_file(*)", "read_url(*)", "execute_url(*)"]
+    }
+}
 # keep: flags the verified invocation never uses; any of them would widen what the call may do
 _NEVER_PASSED: Final = (
     "--dangerously-skip-permissions",
