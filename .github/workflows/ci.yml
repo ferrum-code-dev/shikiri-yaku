@@ -18,14 +18,10 @@ concurrency:
 
 jobs:
   check:
-    name: ${{ matrix.os }}
+    name: ubuntu-24.04
     if: github.event_name != 'schedule'
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -44,6 +40,31 @@ jobs:
 
       - name: Run quality gate
         run: uv run --locked poe check
+
+  check-macos:
+    name: macos-26
+    # macOS runners are scarce, so only a pull request waits for one.
+    if: github.event_name == 'pull_request'
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.12.5"
+          python-version: "3.14"
+          enable-cache: false
+
+      - name: Sync locked environment
+        run: uv sync --locked
+
+      - name: Run tests
+        run: uv run --locked poe test
 
   shikiru-release:
     name: Latest Shikiru release
@@ -76,7 +97,7 @@ jobs:
     name: Shikiru contract
     needs: shikiru-release
     if: github.event_name != 'schedule' || needs.shikiru-release.outputs.fresh == 'true'
-    runs-on: macos-15
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
 
     steps:
@@ -101,9 +122,9 @@ jobs:
           persist-credentials: false
 
       - name: Install tmux
-        # The check starts the engine in tmux. Shikiru needs tmux 3.5 or newer, which the Ubuntu
-        # apt archive does not offer, so the job runs on macOS and takes tmux from Homebrew.
-        run: brew install tmux
+        # The check starts the engine in tmux. Shikiru needs tmux 3.5 or newer, which the apt
+        # archive offers from Ubuntu 26.04 on.
+        run: sudo apt-get update && sudo apt-get install --yes tmux
 
       - name: Check the tmux version
         run: |
@@ -121,3 +142,32 @@ jobs:
 
       - name: Run the contract check
         run: uv run python .github/scripts/contract_check.py --shikiru-checkout shikiru-src
+
+  gate:
+    # The only check main requires, so that changing a runner needs no change of repository settings.
+    name: gate
+    needs: [check, check-macos, shikiru-release, contract]
+    # Not !cancelled(): a skipped required check counts as passed.
+    if: always() && github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Judge the run, tolerating a macOS job that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GATE_JOB: gate
+          RUNNERLESS_TOLERATED: macos-26
+        shell: bash
+        run: >-
+          gh api --paginate
+          "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100"
+          --jq '.jobs[]'
+          | bash .github/scripts/ci-gate.sh

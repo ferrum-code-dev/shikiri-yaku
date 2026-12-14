@@ -52,7 +52,11 @@ def test_the_contract_also_runs_every_day_at_0100_utc() -> None:
 
 
 def test_a_scheduled_run_runs_the_contract_job_alone() -> None:
-    assert _jobs(CI)["check"]["if"] == "github.event_name != 'schedule'"
+    jobs = _jobs(CI)
+
+    assert jobs["check"]["if"] == "github.event_name != 'schedule'"
+    assert jobs["check-macos"]["if"] == "github.event_name == 'pull_request'"
+    assert jobs["gate"]["if"] == "always() && github.event_name != 'schedule'"
 
 
 def test_a_scheduled_run_runs_the_contract_only_after_a_fresh_shikiru_release() -> None:
@@ -107,21 +111,22 @@ def test_the_release_takes_its_commit_from_ci_alone() -> None:
     assert WORKFLOW_FILE.findall(text) == ["ci.yml"]
 
 
-def test_the_contract_job_sets_uv_up_exactly_as_the_check_job_does() -> None:
+def test_every_job_that_runs_python_sets_uv_up_the_same_way() -> None:
     jobs = _jobs(CI)
     (check_setup,) = _uses(jobs["check"], SETUP_UV)
+    (macos_setup,) = _uses(jobs["check-macos"], SETUP_UV)
     (contract_setup,) = _uses(jobs["contract"], SETUP_UV)
 
+    assert macos_setup == check_setup
     assert contract_setup == check_setup
 
 
-def test_the_contract_job_runs_on_macos_and_takes_tmux_from_homebrew_without_sudo() -> None:
+def test_the_contract_job_runs_on_the_ubuntu_whose_tmux_is_new_enough() -> None:
     contract = _jobs(CI)["contract"]
     runs = [str(step["run"]) for step in _steps(contract) if "run" in step]
 
-    assert contract["runs-on"] == "macos-15"
-    assert any(run == "brew install tmux" for run in runs)
-    assert not any("sudo" in run or "apt" in run for run in runs)
+    assert contract["runs-on"] == "ubuntu-26.04"
+    assert "sudo apt-get update && sudo apt-get install --yes tmux" in runs
 
 
 def test_the_contract_check_runs_against_the_shikiru_checkout_it_made() -> None:
