@@ -1,5 +1,31 @@
 # Todo
 
+## Planned work: Google Antigravity CLI (agy) Expert rung (T-220)
+
+G4 and G5 execute in order; details are in `tasks/plan.md`.
+
+### G4
+
+- [ ] G4. Implement `AgyExpert` in `src/shikiri_yaku/adapters/agents/agy.py` (reusing `CliExpert`, per-turn `.agents/` hook allowlist and `expert-web` plugin, `read_url(*)`/`execute_url(*)` deny rules), make `AgentAdapter.expert` required and remove the start-up refusal of `agy`, with offline tests.
+
+## Acceptance criteria
+- `src/shikiri_yaku/adapters/agents/agy.py` implements `AgyExpert(CliExpert)` wired into `AGENT` with `sketcher=None`, reusing `CliExpert` without per-turn mutable state on `self`.
+- `AgyExpert` writes per-turn `.agents/hooks.json`, minimal `.agents/hook.py` (with crash-to-deny shell fallback), and `.agents/plugins/expert-web/` (`plugin.json` + `mcp_config.json` updated with `request.event_id`) inside `request.directory` without touching `~/.gemini/config/mcp_config.json`.
+- The Expert hook allows only `finish`, `read_file`, `view_file`, `list_dir`, `grep_search`, `find_by_name`, and `call_mcp_tool` for `expert-web_expert_web` / `web_fetch`, and denies all other tools including `generate_image`, `search_web`, `run_command`, `write_file`, `edit_file`, `invoke_subagent`, `run_workflow`, URL/browser tools, other MCP tools, and invalid stdin.
+- `--settings` passes `permissions.deny` containing `command(*)`, `write_file(*)`, `read_url(*)` and `execute_url(*)` (plus `read_file(*)` for `AgyRung`), and for `AgyExpert` passes `permissions.allow` containing `mcp(expert-web_expert_web/web_fetch)`.
+- `AgentAdapter.expert` is required (`Callable[..., ExpertRung]`), the `has no expert rung` refusal path in `bootstrap.py` is removed, and `[expert].ladder` accepts `agy:<model>[:<effort>]` while still refusing unknown adapters.
+- Offline table-driven tests in `tests/unit/test_agy_expert.py` (plus updated `tests/unit/test_agy_rung.py` and `tests/unit/test_composition.py`) cover first/resumed argv, effort, `--add-dir` scope, forbidden flags, per-turn hook/plugin files and turn-2 `event_id` update, executing the generated hook command (including `generate_image`, wrong MCP tool and crash fallback), `ExpertAnswer`/`AdminAnswer`/`image`/files/scope validation, session tracking/mismatch, error/timeout cases, ladder resume/handoff and web-grant wiring.
+- `tests/unit/test_agent_registry.py` and `uv run poe check` pass.
+
+### G5
+
+- [ ] G5. Update `docs/design.md` (authorized by T-220), `README.md` and `docs/reference.md` for `agy` Expert support, the required-Expert agent contract, `read_url(*)`/`execute_url(*)` deny rules, and accepted residual risks, after G4.
+
+## Acceptance criteria
+- `docs/design.md` documents `agy` for Reasoner and Expert (hook allowlist, per-turn plugin for `web_fetch`, `--add-dir`, `--conversation`, `--effort`, `permissions.deny` including `read_url(*)` and `execute_url(*)`, `generate_image` denied, prompt via `-p`), states that every agent provides both rungs, and records the residual risks (fail-open hook with no web-search rule and subagents starting despite a rule, unprobed URL deny rules under a failing hook, unoffered headless tools, session/MCP descriptor storage under `~/.gemini/antigravity-cli/`).
+- `README.md` and `docs/reference.md` remove the `agy` Expert refusal, list `agy` in `[expert].ladder`, and document `agy` Expert features, `read_url(*)` / `execute_url(*)` defence in depth, `generate_image` denial, and the fail-open and storage limits accurately.
+- No production code or test files change; the report lists the live checks for the owner to run with a real `agy` CLI (including `read_url(*)` and `execute_url(*)` with a failing hook); `git diff --check` passes.
+
 ## Planned work: Google Antigravity CLI (agy) adapter (T-206, T-210)
 
 ### G1

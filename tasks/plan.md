@@ -1,5 +1,65 @@
 # Task plan
 
+## Planned work: Google Antigravity CLI (agy) Expert rung (T-220)
+
+G4 and G5 give `agy` an Expert rung (`AgyExpert`) reusing `CliExpert`, make the Expert rung a required part of `AgentAdapter`, remove the start-up refusal of `agy` in `[expert].ladder`, add `read_url(*)` and `execute_url(*)` permission deny rules as defence in depth, and update `docs/design.md`, `README.md` and `docs/reference.md`.
+
+Context and owner decisions (T-220):
+- G1b (`tests/fixtures/agy/README.md`) proved the default-deny/allowlist `PreToolUse` hook, per-turn `.agents/plugins/expert-web/` MCP plugin, file reads, `--conversation` resume with a new `event_id` on turn 2, and `--json-schema` structured output (when `finish` is allowed).
+- By submitting T-220, the owner accepts that tools not offered headless (`read_url_content`, `open_browser_url`, `browser_subagent`, `list_dir`, `grep_search`, `find_by_name`) do not block the gate, and that workspace hook fail-open on timeout/crash/invalid output remains a documented residual risk (no permission rule covers web search, and probes showed subagents start despite one; either could then run, and injected text could send readable local files out).
+- Discrepancy noted on sketches: T-220 mentions "sketches through the answer's `image` field as SVG", whereas `docs/design.md` and the other agents (`claude`, `codex`, `muse`) use `ExpertAnswer.image` as a text description passed to `CodexSketcher` (PNG), with no SVG rendering in the codebase. Following ponytail and "with the same features as the other agents (...), reusing the shared Expert turn", `AgyExpert` reuses `CliExpert`'s `image` field with `sketcher=None` and keeps `generate_image` denied; no SVG renderer is added.
+- T-220 explicitly authorizes updating `docs/design.md` alongside `README.md` and `docs/reference.md`.
+
+### Rules for every task of this section
+
+- Run G4, then G5 after G4 is integrated. Use the ponytail skill: smallest complete change, no new dependency, setting or journal migration.
+- `common.py`, `bootstrap.py` and `settings.py` name no agent; `registry.py` names agents only by module; agent modules do not import each other (`tests/unit/test_agent_registry.py`).
+- Keep the `agy` hook minimal (fast Python `-I` check with shell deny fallback) to minimise timeout risk. Never allow any tool beyond what the features need; `generate_image` stays denied.
+- Unit tests run offline with fakes and captured redacted fixtures; never run `agy` or touch the network in unit tests.
+- Tick only your own line in `tasks/todo.md`. Run `uv run poe check` for G4 and `git diff --check` for G5.
+
+### G4. Implement `agy` Expert rung and require Expert on all agents (high)
+
+Add `AgyExpert(CliExpert)` to `src/shikiri_yaku/adapters/agents/agy.py` and wire `AGENT = AgentAdapter(name=NAME, reasoner=AgyRung, expert=AgyExpert)` (`sketcher=None`), reusing `CliExpert` in `src/shikiri_yaku/adapters/agents/common.py` (passing `prompt` cleanly without storing per-turn state on `self`, since concurrent conversations share one rung instance).
+
+Details:
+- Per-turn workspace files in `request.directory` (overwritten every turn so `request.event_id` updates on turn 2+, without touching `~/.gemini/config/mcp_config.json`):
+  - `.agents/hooks.json` and minimal `.agents/hook.py` (invoked with `sys.executable -I` and a shell fallback that prints a deny JSON object on crash, `timeout: HOOK_TIMEOUT_S`). The allowlist allows ONLY `finish`, read-only inspection tools (`read_file`, `view_file`, `list_dir`, `grep_search`, `find_by_name`), and `call_mcp_tool` when `ServerName == "expert-web_expert_web"` and `ToolName == "web_fetch"` (the real `_expert-web` MCP tool name in `bootstrap.py`). Every other tool — including `search_web`, `run_command`, `write_file`, `edit_file`, `replace_file_content`, `invoke_subagent`, `run_workflow`, `read_url_content`, `open_browser_url`, `browser_subagent`, `generate_image`, other MCP servers/tools, and unparseable input — is denied.
+  - `.agents/plugins/expert-web/plugin.json` (`{"name": "expert-web"}`) and `.agents/plugins/expert-web/mcp_config.json` (`{"mcpServers": {"expert_web": {"command": WEB_COMMAND, "args": self._web_args(request)}}}`).
+- Permission rules (`--settings`) defence in depth:
+  - `AgyExpert`: `permissions.deny` has `command(*)`, `write_file(*)`, `read_url(*)`, `execute_url(*)`; `permissions.allow` has `mcp(expert-web_expert_web/web_fetch)`.
+  - `AgyRung`: keep `command(*)`, `write_file(*)`, `read_file(*)` and add `read_url(*)`, `execute_url(*)`.
+- Invocation: `agy -p <prompt> --output-format json --model <model> [--effort <effort>] --disable-slash-commands --json-schema <schema_file> [--conversation <session>] [--add-dir <dir> ...] --settings <json>`, never passing `--dangerously-skip-permissions`, `--mode`, `--print-timeout`, `--sandbox` or `--input-format`.
+- Response & session: parse `_Envelope` (with `conversation_id`), require `status == "SUCCESS"`, non-empty `conversation_id` and `structured_output`, validate against `ExpertAnswer`/`AdminAnswer`, enforce session match on resumed turns (`_check_session`), and extract `CallRecord`.
+- Agent contract & start-up refusal: make `AgentAdapter.expert` non-optional (`Callable[..., ExpertRung]`) in `common.py`, remove `_expert_factory` and the optional-factory check in `bootstrap.py`, and update `tests/unit/test_composition.py` so `agy` is accepted in `[expert].ladder` while unknown adapters are still refused before anything opens.
+
+## Acceptance criteria
+- `src/shikiri_yaku/adapters/agents/agy.py` implements `AgyExpert(CliExpert)` wired into `AGENT` with `sketcher=None`, reusing `CliExpert` without per-turn mutable state on `self`.
+- `AgyExpert` writes per-turn `.agents/hooks.json`, minimal `.agents/hook.py` (with crash-to-deny shell fallback), and `.agents/plugins/expert-web/` (`plugin.json` + `mcp_config.json` updated with `request.event_id`) inside `request.directory` without touching `~/.gemini/config/mcp_config.json`.
+- The Expert hook allows only `finish`, `read_file`, `view_file`, `list_dir`, `grep_search`, `find_by_name`, and `call_mcp_tool` for `expert-web_expert_web` / `web_fetch`, and denies all other tools including `generate_image`, `search_web`, `run_command`, `write_file`, `edit_file`, `invoke_subagent`, `run_workflow`, URL/browser tools, other MCP tools, and invalid stdin.
+- `--settings` passes `permissions.deny` containing `command(*)`, `write_file(*)`, `read_url(*)` and `execute_url(*)` (plus `read_file(*)` for `AgyRung`), and for `AgyExpert` passes `permissions.allow` containing `mcp(expert-web_expert_web/web_fetch)`.
+- `AgentAdapter.expert` is required (`Callable[..., ExpertRung]`), the `has no expert rung` refusal path in `bootstrap.py` is removed, and `[expert].ladder` accepts `agy:<model>[:<effort>]` while still refusing unknown adapters.
+- Offline table-driven tests in `tests/unit/test_agy_expert.py` (plus updated `tests/unit/test_agy_rung.py` and `tests/unit/test_composition.py`) cover first/resumed argv, effort, `--add-dir` scope, forbidden flags, per-turn hook/plugin files and turn-2 `event_id` update, executing the generated hook command (including `generate_image`, wrong MCP tool and crash fallback), `ExpertAnswer`/`AdminAnswer`/`image`/files/scope validation, session tracking/mismatch, error/timeout cases, ladder resume/handoff and web-grant wiring.
+- `tests/unit/test_agent_registry.py` and `uv run poe check` pass.
+
+### G5. Document `agy` Expert rung, contract and limits (normal)
+
+After G4. Update `docs/design.md` (explicitly authorized by T-220), `README.md` and `docs/reference.md` to reflect `AgyExpert`, the required-Expert agent contract, the `read_url(*)` and `execute_url(*)` deny rules, and the accepted residual risks. Include the owner's live verification checklist in the report.
+
+## Acceptance criteria
+- `docs/design.md` documents `agy` for Reasoner and Expert (hook allowlist, per-turn plugin for `web_fetch`, `--add-dir`, `--conversation`, `--effort`, `permissions.deny` including `read_url(*)` and `execute_url(*)`, `generate_image` denied, prompt via `-p`), states that every agent provides both rungs, and records the residual risks (fail-open hook with no web-search rule and subagents starting despite a rule, unprobed URL deny rules under a failing hook, unoffered headless tools, session/MCP descriptor storage under `~/.gemini/antigravity-cli/`).
+- `README.md` and `docs/reference.md` remove the `agy` Expert refusal, list `agy` in `[expert].ladder`, and document `agy` Expert features, `read_url(*)` / `execute_url(*)` defence in depth, `generate_image` denial, and the fail-open and storage limits accurately.
+- No production code or test files change; the report lists the live checks for the owner to run with a real `agy` CLI (including `read_url(*)` and `execute_url(*)` with a failing hook); `git diff --check` passes.
+
+### Owner's live verification checklist (after G4 and G5)
+
+Run outside the task sandbox with a real `agy` CLI and model access (if any probe contradicts the documented assumptions, escalate):
+- **Failing hook + new deny rules**: run `agy` with a failing `PreToolUse` hook (`exit 3`) and `--settings '{"permissions":{"deny":["command(*)","write_file(*)","read_url(*)","execute_url(*)"]}}'` and probe URL/browser tools to verify whether `read_url(*)` and `execute_url(*)` block them when the hook fails (or confirm they remain unoffered headless).
+- **`doctor`**: run `shikiri-yaku doctor` with `agy:<model>[:<effort>]` in `[expert].ladder` and confirm `agy --version` passes.
+- **Live Expert conversation**: verify a first turn (`--add-dir` file read + structured `ExpertAnswer`), a resumed turn (`--conversation <id>` + `/effort` change + updated `event_id`), real `_expert-web` `web_fetch` (ungranted host requests a grant, granted host returns the page), an attached file read from `files/`, a task proposal, an admin proposal, and a sketch request (`image` description returned while `generate_image` is denied by the hook).
+- **Hook denials**: confirm `search_web`, `run_command`, `write_file`, `edit_file`, `invoke_subagent`, `run_workflow` and `generate_image` are denied in an Expert turn.
+- **Cleanup**: remove probe conversations with `agy conversations clean <id...>` and any temporary files created.
+
 ## Planned work: Google Antigravity CLI (agy) adapter (T-206, T-210)
 
 G1 to G3 add Google Antigravity CLI (`agy`) as a Reasoner and, subject to its safety and MCP gate, an Expert agent adapter in `shikiri-yaku`, following the per-agent module architecture used by `claude`, `codex` and `muse`. No sketcher is added (`sketcher=None`).
