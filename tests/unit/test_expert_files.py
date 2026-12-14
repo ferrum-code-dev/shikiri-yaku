@@ -12,7 +12,6 @@ from shikiri_yaku.app.expert_files import (
     TaskFiles,
     attachment_name,
     conversation_file_names,
-    move_sketch,
     save_attachment,
 )
 from shikiri_yaku.settings import EXPERT_FILE_NAME_MAX_CHARS
@@ -61,18 +60,6 @@ def test_an_attachment_is_saved_under_the_conversation_files(tmp_path: Path) -> 
     assert saved.read_bytes() == b"picture"
 
 
-def test_a_drawn_sketch_is_moved_into_the_conversation_files(tmp_path: Path) -> None:
-    drawn = tmp_path / "codex" / "ig.png"
-    drawn.parent.mkdir()
-    drawn.write_bytes(b"sketch")
-
-    moved = move_sketch(tmp_path / "conversation", UPDATE, drawn)
-
-    assert moved == tmp_path / "conversation" / "files" / "sketch-7.png"
-    assert moved.read_bytes() == b"sketch"
-    assert not drawn.exists()
-
-
 def test_task_copies_outlive_the_conversation_directory(tmp_path: Path) -> None:
     files = tmp_path / "conversations" / "3" / "files"
     files.mkdir(parents=True)
@@ -111,14 +98,9 @@ def test_a_proposal_naming_no_file_copies_nothing(tmp_path: Path) -> None:
 
 def test_the_conversation_lists_its_attachments_and_sketches(tmp_path: Path) -> None:
     save_attachment(tmp_path, UPDATE, "photo.jpg", b"photo")
-    move_sketch(tmp_path, UPDATE, _drawn(tmp_path))
+    folder = tmp_path / "files"
+    folder.mkdir(exist_ok=True)
+    (folder / "sketch-7.png").write_bytes(b"sketch")
 
     assert conversation_file_names(tmp_path) == ("7-photo.jpg", "sketch-7.png")
     assert conversation_file_names(tmp_path / "none") == ()
-
-
-def _drawn(tmp_path: Path) -> Path:
-    drawn = tmp_path / "codex" / "ig.png"
-    drawn.parent.mkdir()
-    drawn.write_bytes(b"sketch")
-    return drawn

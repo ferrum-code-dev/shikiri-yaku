@@ -185,14 +185,12 @@ automatically; check the tool before sending it again.
   the file's absolute path, which the Expert reads. The Expert names in each task only the files that
   task needs. Files over 20 MB, the Bot API's download limit, are not saved and get a notice. A caption with a secret is refused, and its file is not
   downloaded. Files sent outside Expert conversations, and files from other users, are ignored. The
-  contents of files and sketches are not searched for secrets, and group members can see them.
-- **Sketches:** the Expert may answer a request for a picture with a description. A Codex rung in
-  the ladder draws it, with the first Codex rung's model and effort, and the picture is sent to the
-  conversation and kept with its files. Each request draws a new picture. While Codex draws,
-  the conversation shows *Drawing the sketch…*, which the photo or the notice replaces. Without a Codex
-  rung, or when the run fails, leaves no picture or runs past `expert.sketch_timeout_s` (300
-  seconds), the conversation gets a notice. A description with a secret is not sent to Codex. A restart
-  that interrupts a sketch ends it with a notice; it is not redrawn automatically.
+  contents of attached files and rendered pictures are not searched for secrets, and group members can see them.
+- **Sketches:** any Expert agent can answer a picture request with a self-contained SVG, which is
+  rendered as a PNG, sent to the conversation and kept with its files for later tasks. Drawings
+  must use basic shapes and text without external references, stay within 100,000 bytes and 2,048
+  pixels per dimension, and pass the secret screen. A refused or failed drawing gets a notice;
+  the reply and tasks are still delivered. Generating the SVG is part of the Expert turn's timeout.
 - **Task proposals:** **Submit all**, **Reject all** and **View all** appear after the proposed tasks
   are listed, and each task lists the names of its files. **View all** sends each task in full,
   grouped by component and numbered as in the list, and submits nothing; a long task continues in
@@ -322,8 +320,6 @@ More cases, including engine-down signals and clean stops, are in
   can also read any such file. It cannot write components outside the system temporary directory;
   its protection is the workspace boundary and the absent shell. Components under the system
   temporary directory are refused.
-- A sketch runs Codex, which can read any such file too, with the description as its input and no
-  web tool.
 
 Local state, data flow and all limits are in the [reference](docs/reference.md#local-state).
 

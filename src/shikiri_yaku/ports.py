@@ -1088,19 +1088,6 @@ class Outbox(Protocol):
         """Return whether the message under this notice key has left the outbox, sent or refused."""
         ...
 
-    def sent(self, key: str) -> bool:
-        """Return whether the message under this notice key was accepted by the channel."""
-        ...
-
-    def recover_interrupted_drawings(self, message: Message, now: datetime) -> None:
-        """Replace unfinished sketch progress with a notice, atomically for each recovery run.
-
-        A drawing is unfinished when its progress message was journaled and no copy of the sketch
-        followed it. Retiring pending progress and recording the restart notice share one
-        transaction, so a crash leaves the drawing discoverable for the next recovery.
-        """
-        ...
-
     def queue_command_reply(
         self,
         places: Sequence[Place],
@@ -1305,13 +1292,13 @@ class Downloads(Protocol):
 
 
 class SketchError(Exception):
-    """A sketch was not drawn; the message is a fixed reason that carries no output."""
+    """The SVG drawing could not be rendered."""
 
 
-class Sketcher(Protocol):
-    """Draws the picture an Expert answer describes and returns the path of the PNG it made."""
+class SketchRenderer(Protocol):
+    """Render a validated SVG drawing to PNG bytes."""
 
-    async def draw(self, description: str) -> Path: ...
+    def render(self, svg: str) -> bytes: ...
 
 
 class Reasoner(Protocol):

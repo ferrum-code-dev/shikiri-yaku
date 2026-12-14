@@ -433,8 +433,8 @@ class ExpertTurns:
         if answer.title and not self._log.history(conversation_id, before=event_id):
             with suppress(ChannelRefusedError):
                 await self._rooms.rename(conversation.room, f"💬 {answer.title}")
-        if description := (answer.image or "").strip():
-            await self._draw(conversation_id, event_id, description)
+        if answer.image is not None:
+            await self._draw(conversation_id, event_id, answer.image.strip())
 
     async def _draw(self, conversation_id: int, event_id: int, description: str) -> None:
         """Draw an answer's sketch in a task an ending stops, unless the conversation is ending."""
@@ -522,7 +522,6 @@ class ExpertTurns:
                 key=f"expert:interrupted:{turn.event_id}",
                 conversation_id=turn.conversation_id,
             )
-        self._sketches.recover()
         if self._web is not None:
             self._web.queue()
             self._web.recover()

@@ -28,6 +28,7 @@ from shikiri_yaku.adapters.host_lock import FileHostLock
 from shikiri_yaku.adapters.install_files import InstanceInstallFiles
 from shikiri_yaku.adapters.shikiru_mcp import ShikiruMcpClient, probe_link, stdio_connector
 from shikiri_yaku.adapters.stderr import StderrReporter
+from shikiri_yaku.adapters.svg import SvgRenderer
 from shikiri_yaku.adapters.telegram import (
     MESSAGE_TEXT_LIMIT,
     TELEGRAM_CHANNEL,
@@ -187,7 +188,6 @@ if TYPE_CHECKING:
         RetryLog,
         ShikiruClient,
         SignalNumbers,
-        Sketcher,
         StartLog,
         Tool,
         WaitLog,
@@ -525,13 +525,12 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
         )
         ending.admin_expiry = proposals.expire_admin
         sketches = ExpertSketches(
-            build_sketcher(settings, commands),
+            SvgRenderer(),
             outbox,
             clock,
             directory=directory,
             rooms=rooms,
             known_secrets=channel.secrets,
-            outbox_interval_s=settings.operator.outbox_interval_s,
         )
         turns = ExpertTurns(
             conversations,
@@ -791,22 +790,6 @@ def build_expert(
         )
     )
     return expert, expert_rungs
-
-
-def build_sketcher(settings: Settings, commands: CommandRunner) -> Sketcher | None:
-    """Return the sketcher of the first Expert rung whose agent can draw, or None without one."""
-    if settings.expert is None:
-        return None
-    for rung in settings.expert.ladder:
-        factory = AGENTS[rung.adapter].sketcher
-        if factory is not None:
-            return factory(
-                rung.model,
-                cast("ExpertCommandRunner", commands),
-                effort=rung.effort,
-                timeout_s=settings.expert.sketch_timeout_s,
-            )
-    return None
 
 
 def build_reasoner(
