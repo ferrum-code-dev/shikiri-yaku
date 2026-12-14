@@ -311,11 +311,21 @@ More cases, including engine-down signals and clean stops, are in
   can act.
 - Components must be local Shikiru project directories. Telegram is the only chat channel.
 - The Reasoner is optional. Without it, or when every rung fails, escalations go to the PO.
-- An `agy` Reasoner rung runs no tool but its answer: a hook denies every tool call, so it cannot read
-  files, search the web or run commands. agy fails open when the hook times out, and it keeps each
-  conversation under `~/.gemini/antigravity-cli/`. See the [reference](docs/reference.md#reasoner-agy).
-  `agy` has no Expert rung: `[expert].ladder` refuses it, because its Expert tools could not be verified
-  as denied.
+- An `agy` Reasoner rung runs no tool but its answer: a workspace `PreToolUse` hook default-denies
+  every tool call and allows only the terminal answer step, so it cannot read files, search the web
+  or run commands; `permissions.deny` rules (`command(*)`, `write_file(*)`, `read_file(*)`,
+  `read_url(*)`, `execute_url(*)`) stand behind the hook as defence in depth. An `agy` Expert rung
+  (`AgyExpert`) reuses the same hook pattern per turn with a default-deny allowlist (the answer
+  step, read-only inspection, and the Operator's `expert-web`/`web_fetch` call), a per-turn
+  `expert-web` plugin, `--conversation` resume, `--effort` and one `--add-dir` per component in
+  scope; its `permissions.deny` rules cover `command(*)`, `write_file(*)`, `read_url(*)` and
+  `execute_url(*)`. The built-in `generate_image` stays denied, and sketches come from
+  `ExpertAnswer.image` as for every other adapter. The Expert's read scope is an instruction
+  rather than a boundary, because agy can read any file your user account can read. agy fails
+  open when the hook times out, crashes or prints invalid output, and web search has no
+  permission rule, so injected text could then send readable local files out; it keeps each
+  conversation under `~/.gemini/antigravity-cli/` and reads your own user settings and MCP
+  servers. See the [reference](docs/reference.md#reasoner-agy).
 - Codex and Muse Reasoner rungs can read any file your user account can read. A Muse Expert rung
   can also read any such file. It cannot write components outside the system temporary directory;
   its protection is the workspace boundary and the absent shell. Components under the system

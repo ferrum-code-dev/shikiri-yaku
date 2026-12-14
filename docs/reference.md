@@ -99,8 +99,8 @@ levels the probes ran. A model id that already names an effort, such as `gemini-
 combined with `--effort`, and agy fails the call. Each call runs in its own scratch directory, which holds
 `.agents/hooks.json`, the hook script and the schema. The hook allows only the terminal answer step and
 denies every other tool step. The call also passes `permissions.deny` rules for `command(*)`,
-`write_file(*)` and `read_file(*)`; the hook is what stops `search_web`, `invoke_subagent`,
-`run_workflow` and `edit_file`, which the rules do not match. If the hook script crashes, its command
+`write_file(*)`, `read_file(*)`, `read_url(*)` and `execute_url(*)`; the hook is what stops
+`search_web`, `invoke_subagent`, `run_workflow` and `edit_file`, which the rules do not match. If the hook script crashes, its command
 prints a deny instead. `doctor` runs `agy --version` and makes no model call.
 
 The limits of this rung are these, from the probes of agy 1.5.28:
@@ -115,19 +115,15 @@ The limits of this rung are these, from the probes of agy 1.5.28:
 - agy reads its own user settings and MCP servers. The probes did not test a user with MCP servers
   configured; a hook that denies `call_mcp_tool` covers them only while the hook works.
 - The rung sets no `trustedWorkspaces`: the probes showed no effect on the hook in a temporary directory.
-- `agy` is not offered as an Expert. The G1b Expert gate failed: a per-turn workspace plugin loads, its
-  `expert_web` tools work, file reads work, and multi-turn `--conversation` resume with a new `event_id`
-  works, and the hook denies write, shell, web-search, subagent and workflow tools, with a hook deny beating
-  an allow rule. But `read_url_content`, `open_browser_url`, `browser_subagent`, `list_dir`, `grep_search` and
-  `find_by_name` never reached the hook, because the model reported them unavailable in every run. Their
-  denial and their allowance are therefore unverified, so the Expert gate is not met.
+- The Expert rung (`AgyExpert`, see [`[expert]`](#expert)) shares the same hook fail-open
+  behaviour. Tools agy does not offer in headless runs (`read_url_content`, `open_browser_url`,
+  `browser_subagent`, `list_dir`, `grep_search`, `find_by_name`) never reached the hook in the
+  probes, because the model reported them unavailable, so their denial there remains unproven.
 
 ### `[expert]`
 
-The optional Expert ladder accepts `adapter:model[:effort]` entries for `claude`, `codex` and `muse`, as the
-Reasoner does. `agy` has no Expert rung: `[expert].ladder` refuses it at start-up. The G1b probes of agy 1.5.28
-did not show that its Expert tools are denied, so no Expert rung was built. See
-[the agy limits](#reasoner-agy).
+The optional Expert ladder accepts `adapter:model[:effort]` entries for `agy`, `claude`, `codex` and `muse`, as the
+Reasoner does. See [the agy limits](#reasoner-agy).
 `doctor` probes each configured Expert CLI with its version flag. `/expert <question>` requires a
 Telegram forum group and opens a new topic for the conversation, scoped to the component topic or
 all components in General. In a shared group, each configured Expert replies to an unaddressed
@@ -179,6 +175,26 @@ Claude is restricted to file reads in the scoped directories. Codex runs read-on
 and apps disabled, but its file scope is an instruction rather than a filesystem boundary. All
 Expert adapters pass the configured effort; the effort set with `/effort` in a conversation's chat
 overrides the rung effort.
+
+An agy Expert rung (`AgyExpert`) reuses the shared `CliExpert` turn. Each turn writes a workspace
+`PreToolUse` default-deny hook (`.agents/hook.py` and `.agents/hooks.json`) that allows only the
+terminal `finish` step, read-only inspection (`read_file`, `view_file`, `list_dir`, `grep_search`,
+`find_by_name`), and the Operator's approved-web call (`call_mcp_tool` for server
+`expert-web_expert_web`, tool `web_fetch`), and denies everything else, including the built-in
+`generate_image`. Each turn also writes a per-turn `expert-web` plugin
+(`.agents/plugins/expert-web/plugin.json` and `mcp_config.json`, rewritten every turn so a
+resumed turn passes that turn's `event_id`). The fixed argument list is
+`agy -p <prompt> --output-format json --model <model> [--effort <level>] --disable-slash-commands
+--json-schema <schema> --settings <settings> [--conversation <id>] [--add-dir <path>]...`, where
+the settings allow `mcp(expert-web_expert_web/web_fetch)` and deny `command(*)`, `write_file(*)`,
+`read_url(*)` and `execute_url(*)` as defence in depth behind the hook. A resumed turn adds
+`--conversation <id>`. Sketches come from `ExpertAnswer.image` as for every other adapter; the
+built-in `generate_image` stays denied. Like Codex, agy can read any file the user can read, so
+the scope is an instruction rather than a boundary. The residual risks are those listed under
+[the agy limits](#reasoner-agy): the hook fails open on timeout, crash or invalid output, web
+search has no permission rule, subagents were observed to start despite one, tools not offered
+headless remain unproven at the hook, conversations stay under `~/.gemini/antigravity-cli/`, and
+user settings and MCP servers are read.
 Muse cannot write components outside the system temporary directory; its file protection is the
 workspace boundary and the absent shell. Components under the system temporary directory are
 refused. Muse can read any file the user can read. Its per-workspace memory for each conversation
@@ -655,6 +671,6 @@ Keep the instance directory private. Back it up with the same care as other oper
 - The Reasoner is optional. It uses configured local agent CLIs. Without one, escalations that need a model assessment go to the Product Owner.
 - If every configured Reasoner rung fails, the escalation still goes to the Product Owner, with a note and a Reasoner health signal.
 - A Claude rung gets no file-reading tool, only the web and package lookups its adapter lists. A Codex rung's read-only sandbox stops writes but not reads. Its model can read any file your user account can read.
-- An agy rung allows only its answer step through its hook. A hook that times out lets the call run, so a web search, subagent or workflow can run then. agy keeps each conversation under `~/.gemini/antigravity-cli/`, where nothing removes it automatically.
+- An agy rung allows only its answer step through its hook. A hook that times out, crashes or prints invalid output lets the call run with no permission rule for web search, and subagents were observed to start despite one, so injected text could send readable local files out. The `permissions.deny` rules cover `command(*)`, `write_file(*)`, `read_url(*)` and `execute_url(*)` on Expert rungs (plus `read_file(*)` on Reasoner rungs) as defence in depth. Tools not offered headless remain unproven at the hook. agy keeps each conversation under `~/.gemini/antigravity-cli/`, where nothing removes it automatically, and reads user settings and MCP servers.
 - A Muse rung's read-only profile denies writes but not reads. It has no shell, web tool or reminder, and its model can read any file your user account can read.
 - Automatic quota waits are limited to 24 hours by default (`quota_wait_max_h`). Retries are limited to one per day (`retry_budget_per_day`). Engine restarts are limited to one per component per hour (`restart_budget_per_hour`). You can change these values in the configuration.
