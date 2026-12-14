@@ -174,7 +174,7 @@ async def _scenario(client: ShikiruMcpClient, clock: SystemClock) -> None:
     await client.start_engine()
     _expect((await client.status()).engine_up, "start brings status.engine_up")
 
-    submitted = await client.submit_task("Implement task A1 from tasks/plan.md")
+    submitted = await client.submit_task("Implement the example task")
     _expect(submitted.task_id, f"submit_task acknowledges with a task id ({submitted.task_id})")
 
     events = []
