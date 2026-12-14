@@ -13,7 +13,7 @@ from shikiri_yaku.adapters.commands import ProcessCommandRunner
 ROOT: Final = Path(__file__).resolve().parents[2]
 SCRIPT: Final = ROOT / ".github" / "scripts" / "ci-gate.sh"
 CI: Final = ROOT / ".github" / "workflows" / "ci.yml"
-TOLERATED: Final = "macos-26"
+TOLERATED: Final = "macos-15"
 
 
 def _job(name: str, conclusion: str, *, runner: bool = True) -> dict[str, object]:

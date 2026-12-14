@@ -42,10 +42,10 @@ jobs:
         run: uv run --locked poe check
 
   check-macos:
-    name: macos-26
+    name: macos-15
     # macOS runners are scarce, so only a pull request waits for one.
     if: github.event_name == 'pull_request'
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
 
     steps:
@@ -164,7 +164,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GATE_JOB: gate
-          RUNNERLESS_TOLERATED: macos-26
+          RUNNERLESS_TOLERATED: macos-15
         shell: bash
         run: >-
           gh api --paginate
