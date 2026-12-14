@@ -82,7 +82,7 @@ ladder = ["claude:<model>:<effort>", "codex:<model>"]
 Replace the placeholders with model and effort values that the installed CLI accepts.
 
 - `ladder` is required when the section is present. It lists one or more rungs in fallback order. Each rung is `adapter:model` or `adapter:model:effort`.
-- The adapter must be `agy`, `claude`, `codex` or `muse`. The model and effort must be non-empty strings. Effort is optional. Agy, Claude and Muse receive it. Codex ignores it.
+- The adapter must be `agy`, `claude`, `codex` or `muse`. The model and effort must be non-empty strings. Effort is optional. Agy, Claude, Codex and Muse receive it.
 - The local CLI for every rung must be installed and runnable.
 - The numeric settings are optional positive integers.
 

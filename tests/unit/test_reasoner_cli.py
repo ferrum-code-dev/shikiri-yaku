@@ -250,19 +250,22 @@ def test_the_claude_tool_list_is_pinned_and_has_no_file_reading(tmp_path: Path) 
     assert "Read" not in _value(runner.argv, "--tools").split(",")
 
 
-def test_the_claude_effort_is_a_flag_and_codex_passes_none(tmp_path: Path) -> None:
+def test_the_effort_reaches_each_cli_and_a_plain_rung_passes_none(tmp_path: Path) -> None:
     claude = _success("claude")
     _assess(_rung("claude", claude, tmp_path, effort="xhigh"))
     codex = _success("codex")
     _assess(_rung("codex", codex, tmp_path, effort="xhigh"))
-    plain = _success("claude")
-    _assess(_rung("claude", plain, tmp_path))
+    plain_claude = _success("claude")
+    _assess(_rung("claude", plain_claude, tmp_path))
+    plain_codex = _success("codex")
+    _assess(_rung("codex", plain_codex, tmp_path))
 
     assert _has_pair(claude.argv, "--effort", "xhigh")
     assert claude.argv[-1].startswith("You assess one blocker")
-    assert "--effort" not in plain.argv
-    assert "--effort" not in codex.argv
-    assert "xhigh" not in codex.argv
+    assert "--effort" not in plain_claude.argv
+    assert _has_pair(codex.argv, "-c", 'model_reasoning_effort="xhigh"')
+    assert not any("model_reasoning_effort" in arg for arg in plain_codex.argv)
+    assert "xhigh" not in plain_codex.argv
 
 
 def test_claude_reports_its_usage_and_duration_and_codex_without_a_count_reports_none(
