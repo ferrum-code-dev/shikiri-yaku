@@ -60,7 +60,7 @@ def _token_call(result: CommandResult) -> CallRecord | None:
 class CodexRung(CliRung):
     """One Codex model, read-only in the scratch directory, with no lookups.
 
-    `codex exec` has no flag for the effort, so the effort of a rung is not passed to it. The call
+    The effort, when the rung names one, is passed as `-c model_reasoning_effort=<json>`. The call
     reports the last token count Codex prints, which comes before its answer, and no duration or
     cost. Codex cannot limit its shell to named commands, and web search is off unless `--search`
     is given; this adapter never gives it, so the rung has no lookups at all. `-s read-only` stops
@@ -73,6 +73,11 @@ class CodexRung(CliRung):
 
     @override
     def _argv(self, prompt: str, scratch: Path) -> list[str]:
+        effort = (
+            []
+            if self._effort is None
+            else ["-c", f"model_reasoning_effort={json.dumps(self._effort, ensure_ascii=False)}"]
+        )
         return [
             "codex",
             "exec",
@@ -82,6 +87,7 @@ class CodexRung(CliRung):
             "read-only",
             "-m",
             self._model,
+            *effort,
             "-C",
             str(scratch),
             "--output-schema",
