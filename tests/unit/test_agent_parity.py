@@ -24,6 +24,7 @@ _MODEL: Final = "model"
 _TIMEOUT_S: Final = 120
 _INPUT_MAX_CHARS: Final = 4000
 _EFFORT: Final = "parity-effort"
+_OVERRIDE: Final = "override-effort"
 _FILE: Final = "photo.jpg"
 _EVENT_ID: Final = 12345
 _RESUMED: Final = "resumed-session"
@@ -168,13 +169,14 @@ class _ExpertRunner:
         raise AssertionError(msg)
 
 
-def _request(tmp_path: Path, *, admin: bool = False) -> ExpertRequest:
+def _request(tmp_path: Path, *, admin: bool = False, effort: str | None = None) -> ExpertRequest:
     return ExpertRequest(
         tmp_path,
         {"api": Path(_SCOPE)},
         "hello",
         files=(_FILE,),
         event_id=_EVENT_ID,
+        effort=effort,
         admin=admin,
     )
 
@@ -237,6 +239,13 @@ def test_every_expert_turn_supports_the_full_conversation(name: str, tmp_path: P
     rung_plain = factory(_MODEL, plain, effort=None, timeout_s=_TIMEOUT_S)
     asyncio.run(rung_plain.turn(request, session_id=None, handoff=None))
     assert _EFFORT not in " ".join(plain.argv)
+    override = _ExpertRunner(_EXPERT_ANSWER)
+    rung_override = factory(_MODEL, override, effort=_EFFORT, timeout_s=_TIMEOUT_S)
+    override_request = _request(tmp_path, effort=_OVERRIDE)
+    asyncio.run(rung_override.turn(override_request, session_id=None, handoff=None))
+    override_argv = " ".join(override.argv)
+    assert _OVERRIDE in override_argv
+    assert _EFFORT not in override_argv
     admin_runner = _ExpertRunner(_ADMIN_ANSWER)
     rung_admin = factory(_MODEL, admin_runner, effort=None, timeout_s=_TIMEOUT_S)
     admin_request = _request(tmp_path, admin=True)
