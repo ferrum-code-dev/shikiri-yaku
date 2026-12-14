@@ -310,8 +310,8 @@ class CliExpert(ABC):
                 schema_file = Path(scratch) / SCHEMA_FILE
                 answer_file = Path(scratch) / ANSWER_FILE
                 schema_file.write_text(schema, encoding="utf-8")
-                session_id, stdin = self._prepare(session_id, prompt, schema_file)
-                argv = self._argv(request, session_id, schema, schema_file, answer_file)
+                session_id, stdin = self._prepare(request, session_id, prompt, schema_file)
+                argv = self._argv(request, session_id, prompt, schema, schema_file, answer_file)
                 result = await self._runner.run(
                     argv, timeout_s=self._timeout_s, cwd=request.directory, stdin=stdin
                 )
@@ -346,10 +346,12 @@ class CliExpert(ABC):
 
     def _prepare(
         self,
+        request: ExpertRequest,
         session: str | None,
         prompt: str,
-        schema_file: Path,  # noqa: ARG002 -- the hook's shape, which an override may need
+        schema_file: Path,
     ) -> tuple[str | None, str]:
+        del request, schema_file
         return session, prompt
 
     def _check_session(  # noqa: B027 -- default accepts any session
@@ -368,10 +370,11 @@ class CliExpert(ABC):
         ]
 
     @abstractmethod
-    def _argv(
+    def _argv(  # noqa: PLR0917 -- distinct window arguments
         self,
         request: ExpertRequest,
         session: str | None,
+        prompt: str,
         schema: str,
         schema_file: Path,
         answer_file: Path,
@@ -385,11 +388,8 @@ class CliExpert(ABC):
 
 @dataclass(frozen=True, slots=True)
 class AgentAdapter:
-    """What an agent module offers the composition: its name and a factory for each rung kind.
-
-    An agent without an Expert rung has no `expert` factory; a ladder that names it is refused.
-    """
+    """What an agent module offers the composition: its name and a factory for each rung kind."""
 
     name: str
     reasoner: Callable[..., ReasonerRung]
-    expert: Callable[..., ExpertRung] | None
+    expert: Callable[..., ExpertRung]

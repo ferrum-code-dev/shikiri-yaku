@@ -109,6 +109,7 @@ class CodexExpert(CliExpert):
         self,
         request: ExpertRequest,
         session: str | None,
+        prompt: str,
         schema: str,
         schema_file: Path,
         answer_file: Path,

@@ -1,4 +1,4 @@
-"""The Google Antigravity CLI (`agy`): its Reasoner rung, and nothing about any other agent.
+"""The Google Antigravity CLI (`agy`): Reasoner and Expert, nothing about any other agent.
 
 The rung runs with no tool but the terminal answer. agy asks a workspace `PreToolUse` hook before
 each tool step, and the hook allows only `finish`: a hook that denies `finish` too drops the
@@ -15,12 +15,22 @@ from typing import TYPE_CHECKING, Final, override
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from shikiri_yaku.adapters.agents.common import SCHEMA_FILE, AgentAdapter, BlockerAnswer, CliRung
+from shikiri_yaku.adapters.agents.common import (
+    SCHEMA_FILE,
+    WEB_COMMAND,
+    WEB_SERVER,
+    AgentAdapter,
+    BlockerAnswer,
+    CliExpert,
+    CliRung,
+)
 from shikiri_yaku.domain.classification import CallRecord
+from shikiri_yaku.ports import ExpertError
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from shikiri_yaku.domain.expert import ExpertAnswer, ExpertRequest
     from shikiri_yaku.ports import CommandResult
 
 NAME: Final = "agy"
@@ -45,10 +55,56 @@ else:
     out = {"decision": "deny", "reason": "a Reasoner call answers without tools"}
 print(json.dumps(out))
 """
+_EXPERT_HOOK_SOURCE: Final = """\
+import json
+import sys
+
+try:
+    payload = json.loads(sys.stdin.read())
+    tool = payload.get("toolCall", {})
+    name = tool.get("name")
+    args = tool.get("args")
+    if name == "finish":
+        out = {"decision": "allow", "reason": "terminal answer step"}
+    elif name in {"read_file", "view_file", "list_dir", "grep_search", "find_by_name"}:
+        out = {"decision": "allow", "reason": "read-only inspection"}
+    elif (
+        name == "call_mcp_tool"
+        and isinstance(args, dict)
+        and args.get("ServerName") == "expert-web_expert_web"
+        and args.get("ToolName") == "web_fetch"
+    ):
+        out = {"decision": "allow", "reason": "approved web tool"}
+    else:
+        out = {"decision": "deny", "reason": "tool not allowed for Expert"}
+except Exception:
+    out = {"decision": "deny", "reason": "invalid tool call"}
+print(json.dumps(out))
+"""
 # keep: the deny rules are a second layer; the hook is the one that stops a tool that has no rule
 DENY_RULES: Final = json.dumps(
-    {"permissions": {"deny": ["command(*)", "write_file(*)", "read_file(*)"]}}
+    {
+        "permissions": {
+            "deny": [
+                "command(*)",
+                "write_file(*)",
+                "read_file(*)",
+                "read_url(*)",
+                "execute_url(*)",
+            ]
+        }
+    }
 )
+EXPERT_SETTINGS: Final = json.dumps(
+    {
+        "permissions": {
+            "allow": ["mcp(expert-web_expert_web/web_fetch)"],
+            "deny": ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)"],
+        }
+    }
+)
+PLUGIN_DIR: Final = "plugins/expert-web"
+PLUGIN_NAME: Final = "expert-web"
 
 
 class _Envelope(BaseModel):
@@ -61,6 +117,7 @@ class _Envelope(BaseModel):
     duration_seconds: float | None = None
     structured_output: dict[str, object] | None = None
     usage: dict[str, object] | None = None
+    conversation_id: str | None = None
 
 
 class AgyRung(CliRung):
@@ -124,6 +181,100 @@ class AgyRung(CliRung):
         return BlockerAnswer.model_validate(envelope.structured_output), _call_of(envelope)
 
 
+class AgyExpert(CliExpert):
+    """One agy model in the Expert ladder: a conversation, the web tool and the read-only scope."""
+
+    provider = NAME
+
+    @override
+    def _prepare(
+        self,
+        request: ExpertRequest,
+        session: str | None,
+        prompt: str,
+        schema_file: Path,
+    ) -> tuple[str | None, str]:
+        del prompt, schema_file
+        base = request.directory / HOOK_DIR
+        base.mkdir(parents=True, exist_ok=True)
+        script = base / HOOK_SCRIPT
+        script.write_text(_EXPERT_HOOK_SOURCE, encoding="utf-8")
+        hook = {
+            "type": "command",
+            "command": _hook_command(script),
+            "timeout": HOOK_TIMEOUT_S,
+        }
+        hooks = {HOOK_NAME: {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}}
+        (base / HOOKS_FILE).write_text(json.dumps(hooks), encoding="utf-8")
+        plugin_dir = base / PLUGIN_DIR
+        plugin_dir.mkdir(parents=True, exist_ok=True)
+        (plugin_dir / "plugin.json").write_text(json.dumps({"name": PLUGIN_NAME}), encoding="utf-8")
+        mcp_config = {
+            "mcpServers": {WEB_SERVER: {"command": WEB_COMMAND, "args": self._web_args(request)}}
+        }
+        (plugin_dir / "mcp_config.json").write_text(json.dumps(mcp_config), encoding="utf-8")
+        return session, ""
+
+    @override
+    def _argv(
+        self,
+        request: ExpertRequest,
+        session: str | None,
+        prompt: str,
+        schema: str,
+        schema_file: Path,
+        answer_file: Path,
+    ) -> list[str]:
+        del answer_file, schema
+        effort = request.effort or self._effort
+        argv = [
+            "agy",
+            "-p",
+            prompt,
+            "--output-format",
+            "json",
+            "--model",
+            self._model,
+        ]
+        if effort:
+            argv += ["--effort", effort]
+        argv += [
+            "--disable-slash-commands",
+            "--json-schema",
+            str(schema_file),
+            "--settings",
+            EXPERT_SETTINGS,
+        ]
+        if session:
+            argv += ["--conversation", session]
+        for path in request.scope.values():
+            argv += ["--add-dir", str(path)]
+        return argv
+
+    @override
+    def _answer(
+        self, result: CommandResult, answer_file: Path, model: type[ExpertAnswer]
+    ) -> tuple[ExpertAnswer, str, CallRecord | None]:
+        del answer_file
+        try:
+            envelope = _Envelope.model_validate_json(result.stdout)
+        except ValidationError as error:
+            msg = f"{self.name}: no usable answer: {error}"
+            raise ExpertError(msg) from error
+        if (
+            envelope.status != SUCCESS
+            or envelope.structured_output is None
+            or not envelope.conversation_id
+        ):
+            msg = f"{self.name}: no structured answer or session"
+            raise ExpertError(msg)
+        return (
+            model.model_validate(envelope.structured_output),
+            envelope.conversation_id,
+            _call_of(envelope),
+        )
+
+
 def _hook_command(script: Path) -> str:
     """Return the shell command agy runs for the hook; a crash of the script still prints a deny.
 
@@ -142,4 +293,4 @@ def _call_of(envelope: _Envelope) -> CallRecord:
     return CallRecord(duration_ms=duration, cost_usd=None, usage=envelope.usage)
 
 
-AGENT: Final = AgentAdapter(name=NAME, reasoner=AgyRung, expert=None)
+AGENT: Final = AgentAdapter(name=NAME, reasoner=AgyRung, expert=AgyExpert)

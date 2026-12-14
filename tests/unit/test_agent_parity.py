@@ -59,7 +59,7 @@ _SIGNAL: Final = Signal(
     escalation_id="esc-1",
 )
 _REASONER_NAMES: Final = sorted(AGENTS)
-_EXPERT_NAMES: Final = [name for name in sorted(AGENTS) if AGENTS[name].expert is not None]
+_EXPERT_NAMES: Final = sorted(AGENTS)
 
 
 def _terminal(answer: dict[str, object]) -> str:
@@ -131,13 +131,15 @@ class _ExpertRunner:
         env: Mapping[str, str] | None = None,
         stdin: str | None = None,
     ) -> CommandResult:
-        del timeout_s, cwd, env
+        del timeout_s, env
         self.argv = list(argv)
         self.prompt = stdin or ""
         if "--prompt-file" in argv:
             self.prompt += await asyncio.to_thread(
                 _read_prompt, argv[argv.index("--prompt-file") + 1]
             )
+        if "-p" in argv:
+            self.prompt += argv[argv.index("-p") + 1]
         agent = argv[0]
         if agent == "codex":
             _write_answer(argv, self.answer)
@@ -157,6 +159,25 @@ class _ExpertRunner:
                 _terminal(self.answer),
             ]
             return CommandResult(0, "\n".join(lines), "")
+        if agent == "agy":
+            assert cwd is not None
+            mcp_path = cwd / ".agents" / "plugins" / "expert-web" / "mcp_config.json"
+            mcp_text = await asyncio.to_thread(_read_prompt, str(mcp_path))
+            self.prompt += mcp_text
+            session = (
+                argv[argv.index("--conversation") + 1] if "--conversation" in argv else "session"
+            )
+            return CommandResult(
+                0,
+                json.dumps(
+                    {
+                        "status": "SUCCESS",
+                        "conversation_id": session,
+                        "structured_output": self.answer,
+                    }
+                ),
+                "",
+            )
         if agent == "claude":
             return CommandResult(
                 0,
@@ -213,16 +234,16 @@ def test_every_reasoner_assesses_and_receives_its_effort(name: str, tmp_path: Pa
 def test_every_expert_turn_supports_the_full_conversation(name: str, tmp_path: Path) -> None:
     adapter = AGENTS[name]
     factory = adapter.expert
-    assert factory is not None
     runner = _ExpertRunner(_EXPERT_ANSWER)
     rung = factory(_MODEL, runner, effort=_EFFORT, timeout_s=_TIMEOUT_S)
     request = _request(tmp_path)
     result: ExpertResult = asyncio.run(rung.turn(request, session_id=None, handoff=None))
     argv = " ".join(runner.argv)
+    combined = argv + " " + runner.prompt
     assert _EFFORT in argv
-    assert "expert_web" in argv
-    assert "_expert-web" in argv
-    assert str(_EVENT_ID) in argv
+    assert "expert_web" in combined
+    assert "_expert-web" in combined
+    assert str(_EVENT_ID) in combined
     assert _FILE in runner.prompt
     assert "`planning`" in runner.prompt
     assert "`files`" in runner.prompt

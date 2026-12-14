@@ -19,9 +19,6 @@ from typing import TYPE_CHECKING, Any, Final, cast
 import pytest
 from mcp.types import CallToolResult
 
-from shikiri_yaku.adapters.agents.common import AgentAdapter
-from shikiri_yaku.adapters.agents.muse import MuseRung
-from shikiri_yaku.adapters.agents.registry import AGENTS
 from shikiri_yaku.adapters.clock import SystemClock
 from shikiri_yaku.adapters.telegram import BAD_REQUEST, telegram_place
 from shikiri_yaku.adapters.telegram_topics import TOPIC_OPEN
@@ -2082,23 +2079,12 @@ def test_composing_an_upgraded_journal_marks_its_stop_button_copies_standing(
     ("section", "adapter", "problem"),
     [
         ("reasoner", "fake", "unknown adapter 'fake'; the adapters are agy, claude, codex, muse"),
-        (
-            "expert",
-            "fake",
-            "adapter 'fake' has no expert rung; the adapters with one are claude, codex, muse",
-        ),
-        (
-            "expert",
-            "agy",
-            "adapter 'agy' has no expert rung; the adapters with one are claude, codex, muse",
-        ),
+        ("expert", "fake", "unknown adapter 'fake'; the adapters are agy, claude, codex, muse"),
     ],
 )
 def test_a_ladder_that_names_an_adapter_without_its_rung_is_refused_before_anything_opens(
-    section: str, adapter: str, problem: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    section: str, adapter: str, problem: str, tmp_path: Path
 ) -> None:
-    if section == "expert":
-        monkeypatch.setitem(AGENTS, "fake", AgentAdapter("fake", MuseRung, None))
     directory = _instance(tmp_path)
     with (directory / "config.toml").open("a", encoding="utf-8") as config:
         config.write(f'\n[{section}]\nladder = ["{adapter}:model"]\n')
