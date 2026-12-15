@@ -110,8 +110,10 @@ The limits of this rung are these, from the probes of agy 1.5.28:
   decision (probed with hooks that had no fallback). The rung's fallback prints the deny for a non-zero
   exit and for a missing command; it cannot stop a timeout.
 - Each call creates an agy conversation. agy keeps it under `~/.gemini/antigravity-cli/`, with a database
-  per conversation and a transcript under `brain/`, and nothing removes it automatically. Remove them with
-  `agy conversations clean <id>`. Conversation ids are in the call's JSON output.
+  per conversation and a transcript under `brain/`. After each call, the rung removes it with
+  `agy conversations clean --yes <id>` through the CommandRunner, when `conversation_id` is in the
+  call's JSON output. A failed clean never changes the answer. When the id is missing, there is
+  nothing to clean.
 - agy reads its own user settings and MCP servers. The probes did not test a user with MCP servers
   configured; a hook that denies `call_mcp_tool` covers them only while the hook works.
 - The rung sets no `trustedWorkspaces`: the probes showed no effect on the hook in a temporary directory.
@@ -198,8 +200,9 @@ built-in `generate_image` stays denied. Like Codex, agy can read any file the us
 the scope is an instruction rather than a boundary. The residual risks are those listed under
 [the agy limits](#reasoner-agy): the hook fails open on timeout, crash or invalid output, web
 search has no permission rule, subagents were observed to start despite one, a failing hook also
-leaves commands unguarded, conversations stay under `~/.gemini/antigravity-cli/`, and
-user settings and MCP servers are read.
+leaves commands unguarded, Expert conversations stay under `~/.gemini/antigravity-cli/`, and
+user settings and MCP servers are read. Reasoner rung conversations are removed after each call;
+Expert conversations are not removed automatically.
 Muse cannot write components outside the system temporary directory; its file protection is the
 workspace boundary and the absent shell. Components under the system temporary directory are
 refused. Muse can read any file the user can read. Its per-workspace memory for each conversation

@@ -192,23 +192,36 @@ class CliRung(ABC):
             scratch_dir = Path(scratch)
             (scratch_dir / SCHEMA_FILE).write_text(BLOCKER_SCHEMA, encoding="utf-8")
             self._prepare_scratch(scratch_dir)
-            result = await self._execute(self._argv(prompt, scratch_dir), scratch_dir)
             try:
-                return self._answer(result, scratch_dir)
-            except ValidationError:
-                self._fail("its answer does not match the schema")
+                result = await self._execute(self._argv(prompt, scratch_dir), scratch_dir)
+            except CommandError as error:
+                conversation_id = self._conversation_id(error.output)
+                if conversation_id is not None:
+                    await self._cleanup_conversation(conversation_id)
+                self._fail(str(error))
+            conversation_id = self._conversation_id(result.stdout)
+            try:
+                self._check_exit(result)
+                try:
+                    return self._answer(result, scratch_dir)
+                except ValidationError:
+                    self._fail("its answer does not match the schema")
+            finally:
+                await self._cleanup_conversation(conversation_id)
 
     async def _execute(self, argv: list[str], scratch: Path) -> CommandResult:
-        try:
-            result = await self._runner.run(argv, timeout_s=self._timeout_s, cwd=scratch)
-        except CommandError as error:
-            self._fail(str(error))
-        self._check_exit(result)
-        return result
+        return await self._runner.run(argv, timeout_s=self._timeout_s, cwd=scratch)
 
     def _check_exit(self, result: CommandResult) -> None:
         if result.returncode != 0:
             self._fail(f"the call exited with code {result.returncode}")
+
+    def _conversation_id(self, stdout: str) -> str | None:
+        del stdout
+        return None
+
+    async def _cleanup_conversation(self, conversation_id: str | None) -> None:
+        del conversation_id
 
     # keep: the CLI reads its own config from the directory it runs in, so the rung writes it first
     def _prepare_scratch(self, scratch: Path) -> None:  # noqa: B027 -- default writes nothing

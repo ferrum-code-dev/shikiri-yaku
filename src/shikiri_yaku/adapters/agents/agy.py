@@ -3,15 +3,18 @@
 The rung runs with no tool but the terminal answer. agy asks a workspace `PreToolUse` hook before
 each tool step, and the hook allows only `finish`: a hook that denies `finish` too drops the
 structured answer. The hook is written per call into the scratch directory, which is agy's working
-directory, so no workspace of the project is read.
+directory, so no workspace of the project is read. Each Reasoner call's agy conversation is
+removed after the call, success or failure, with `agy conversations clean --yes`; a failed clean
+never changes the answer.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shlex
 import sys
-from typing import TYPE_CHECKING, Final, override
+from typing import TYPE_CHECKING, Final, cast, override
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -192,6 +195,29 @@ class AgyRung(CliRung):
         if envelope.structured_output is None:
             self._fail("its call gave no structured answer")
         return BlockerAnswer.model_validate(envelope.structured_output), _call_of(envelope)
+
+    @override
+    def _conversation_id(self, stdout: str) -> str | None:
+        try:
+            record = json.loads(stdout)
+        except ValueError:
+            return None
+        if not isinstance(record, dict):
+            return None
+        value = cast("dict[str, object]", record).get("conversation_id")
+        return value if isinstance(value, str) and value else None
+
+    @override
+    async def _cleanup_conversation(self, conversation_id: str | None) -> None:
+        if not conversation_id:
+            return
+        argv = ["agy", "conversations", "clean", "--yes", conversation_id]
+        try:
+            await self._runner.run(argv, timeout_s=self._timeout_s)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001, S110 -- a failed clean never changes the answer
+            pass
 
 
 class AgyExpert(CliExpert):
