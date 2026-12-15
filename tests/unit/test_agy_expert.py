@@ -171,8 +171,8 @@ def test_the_argument_list_is_fixed_for_a_first_turn(tmp_path: Path) -> None:
     ]
     assert json.loads(EXPERT_SETTINGS) == {
         "permissions": {
-            "allow": ["mcp(expert-web_expert_web/web_fetch)"],
-            "deny": ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)"],
+            "allow": ["mcp(expert-web_expert_web/web_fetch)", "read_file(*)"],
+            "deny": ["write_file(*)", "read_url(*)", "execute_url(*)"],
         }
     }
     assert runner.cwd == tmp_path
@@ -280,9 +280,30 @@ def test_a_new_turn_rewrites_mcp_config_with_the_new_event_id(tmp_path: Path) ->
         ("finish", {}, "allow"),
         ("read_file", {}, "allow"),
         ("view_file", {}, "allow"),
-        ("list_dir", {}, "allow"),
-        ("grep_search", {}, "allow"),
-        ("find_by_name", {}, "allow"),
+        ("run_command", {"CommandLine": "ls"}, "allow"),
+        ("run_command", {"CommandLine": "ls -R /work/core"}, "allow"),
+        ("run_command", {"CommandLine": "grep -rn codename /work/core/docs"}, "allow"),
+        ("run_command", {"CommandLine": "grep -rn --include=*.py x /work/core"}, "allow"),
+        ("run_command", {"CommandLine": "find /work -name a -del''ete"}, "deny"),
+        ("run_command", {"CommandLine": 'find /work -fpr"int" /work/f'}, "deny"),
+        ("run_command", {"CommandLine": "find /work/core -name *.md -type f"}, "allow"),
+        ("run_command", {"CommandLine": "ls; rm -rf /work"}, "deny"),
+        ("run_command", {"CommandLine": "ls && echo x > /work/core/f"}, "deny"),
+        ("run_command", {"CommandLine": "ls | sh"}, "deny"),
+        ("run_command", {"CommandLine": "ls > /work/f"}, "deny"),
+        ("run_command", {"CommandLine": "ls $(id)"}, "deny"),
+        ("run_command", {"CommandLine": "ls `id`"}, "deny"),
+        ("run_command", {"CommandLine": "ls\nid"}, "deny"),
+        ("run_command", {"CommandLine": "ls \\x"}, "deny"),
+        ("run_command", {"CommandLine": "find /work -exec rm {} +"}, "deny"),
+        ("run_command", {"CommandLine": "find /work -delete"}, "deny"),
+        ("run_command", {"CommandLine": "find /work -fprint /work/f"}, "deny"),
+        ("run_command", {"CommandLine": "find /work -okdir id ;"}, "deny"),
+        ("run_command", {"CommandLine": "cat /work/core/f"}, "deny"),
+        ("run_command", {"CommandLine": "lsof"}, "deny"),
+        ("run_command", {"CommandLine": 7}, "deny"),
+        ("run_command", {}, "deny"),
+        ("list_dir", {}, "deny"),
         (
             "call_mcp_tool",
             {"ServerName": "expert-web_expert_web", "ToolName": "web_fetch", "Arguments": {}},
@@ -290,7 +311,6 @@ def test_a_new_turn_rewrites_mcp_config_with_the_new_event_id(tmp_path: Path) ->
         ),
         ("generate_image", {}, "deny"),
         ("search_web", {}, "deny"),
-        ("run_command", {}, "deny"),
         ("write_file", {}, "deny"),
         ("edit_file", {}, "deny"),
         ("read_url_content", {}, "deny"),

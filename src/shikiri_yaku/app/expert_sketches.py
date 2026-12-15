@@ -78,6 +78,7 @@ ATTRIBUTES: Final = frozenset(
         "version",
     }
 )
+COMMENT: Final = re.compile(r"<!--.*?-->", re.DOTALL)
 DIMENSION: Final = re.compile(r"(?:[0-9]+(?:\.[0-9]+)?)(?:px)?")
 WITHHELD: Final = "The sketch was withheld by secret protection."
 NOT_DRAWN: Final = "The sketch could not be rendered."
@@ -114,6 +115,8 @@ class ExpertSketches:
         if conversation.room is None or self._outbox.notice_queued(key):
             return
         place = self._rooms.place(conversation.room)
+        # keep: a comment is no drawing, and models add one; a bare `<!` stays refused below
+        svg = COMMENT.sub("", svg)
         if self._withheld([svg]):
             self._notice(place, WITHHELD, key, conversation.id)
             return
