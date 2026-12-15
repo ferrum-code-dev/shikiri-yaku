@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 FIXTURES: Final = Path(__file__).resolve().parents[1] / "fixtures" / "agy"
 _MODEL: Final = "gemini-4-neon"
 _TIMEOUT_S: Final = 120
+_CLEANUP_TIMEOUT_S: Final = 23
 _INPUT_MAX_CHARS: Final = 4000
 _FACTS: Final = ["OS: macOS 15", "package managers: brew"]
 _DENY_SETTINGS: Final = {
@@ -93,7 +94,8 @@ class _Agy(CommandRunner):
 
     Before it answers, it plays the hook for each tool in `hook_tools`, through the hook command
     that the rung wrote, and records the decisions. `crash_hook` replaces the hook script with one
-    that exits non-zero before it prints a decision.
+    that exits non-zero before it prints a decision. `clean_error` and `clean_returncode` play the
+    conversation cleanup call, so a failing clean can be checked to never change the answer.
     """
 
     def __init__(
@@ -104,18 +106,24 @@ class _Agy(CommandRunner):
         error: CommandError | None = None,
         hook_tools: Sequence[str] = (),
         crash_hook: bool = False,
+        clean_error: CommandError | None = None,
+        clean_returncode: int = 0,
     ) -> None:
         self.stdout = stdout
         self.returncode = returncode
         self.error = error
         self.hook_tools = tuple(hook_tools)
         self.crash_hook = crash_hook
+        self.clean_error = clean_error
+        self.clean_returncode = clean_returncode
         self.argv: list[str] = []
         self.cwd: Path | None = None
         self.hooks: dict[str, Any] = {}
         self.script = ""
         self.schema = ""
         self.decisions: dict[str, str] = {}
+        self.calls: list[list[str]] = []
+        self.timeouts: list[float] = []
 
     @override
     async def run(
@@ -126,7 +134,13 @@ class _Agy(CommandRunner):
         cwd: Path | None = None,
         env: Mapping[str, str] | None = None,
     ) -> CommandResult:
-        del timeout_s, env
+        del env
+        self.timeouts.append(timeout_s)
+        self.calls.append(list(argv))
+        if list(argv)[:3] == ["agy", "conversations", "clean"]:
+            if self.clean_error is not None:
+                raise self.clean_error
+            return CommandResult(returncode=self.clean_returncode, stdout="", stderr="")
         self.argv = list(argv)
         self.cwd = cwd
         if cwd is not None:
@@ -139,6 +153,10 @@ class _Agy(CommandRunner):
         if self.error is not None:
             raise self.error
         return CommandResult(returncode=self.returncode, stdout=self.stdout, stderr="")
+
+    @property
+    def cleaned(self) -> list[str]:
+        return [call[-1] for call in self.calls if call[:3] == ["agy", "conversations", "clean"]]
 
 
 def _crash(cwd: Path) -> None:
@@ -177,6 +195,7 @@ def _rung(runner: CommandRunner, root: Path, *, effort: str | None = None) -> Ag
         timeout_s=_TIMEOUT_S,
         input_max_chars=_INPUT_MAX_CHARS,
         scratch_root=root,
+        cleanup_timeout_s=_CLEANUP_TIMEOUT_S,
     )
 
 
@@ -387,6 +406,8 @@ class _FailThenAnswer(CommandRunner):
         env: Mapping[str, str] | None = None,
     ) -> CommandResult:
         del timeout_s, env
+        if list(argv)[:3] == ["agy", "conversations", "clean"]:
+            return CommandResult(returncode=0, stdout="", stderr="")
         self.calls += 1
         if self.calls == 1:
             return CommandResult(returncode=1, stdout="", stderr="")
@@ -400,3 +421,172 @@ def test_an_agy_rung_is_named_with_its_model_and_its_effort(tmp_path: Path) -> N
     rungs = reasoner_rungs(config, _Agy(), tmp_path)
 
     assert [rung.name for rung in rungs] == [f"agy:{_MODEL}", f"agy:{_MODEL}:high"]
+
+
+def test_the_reasoner_conversation_is_cleaned_after_success(tmp_path: Path) -> None:
+    runner = _Agy(stdout=_fixture(_ANSWER_FIXTURE))
+
+    _assess(_rung(runner, tmp_path))
+
+    assert runner.cleaned == ["00000000-0000-4000-8000-000000000042"]
+    assert runner.calls[1] == [
+        "agy",
+        "conversations",
+        "clean",
+        "--yes",
+        "00000000-0000-4000-8000-000000000042",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stdout", "returncode", "cleaned"),
+    [
+        pytest.param(
+            _fixture("failed-print-timeout.json"),
+            3,
+            "00000000-0000-4000-8000-000000000003",
+            id="print-timeout",
+        ),
+        pytest.param(
+            _fixture("g1b-reasoner-blocker-deny-all-literal.json"),
+            0,
+            "00000000-0000-4000-8000-000000000039",
+            id="missing-structured-output",
+        ),
+        pytest.param(
+            _answer_with(verdict="maybe"),
+            0,
+            "00000000-0000-4000-8000-000000000042",
+            id="invalid-schema",
+        ),
+    ],
+)
+def test_the_reasoner_conversation_is_cleaned_after_a_failed_call(
+    tmp_path: Path, stdout: str, returncode: int, cleaned: str
+) -> None:
+    runner = _Agy(stdout=stdout, returncode=returncode)
+
+    with pytest.raises(ReasonerError):
+        _assess(_rung(runner, tmp_path))
+
+    assert runner.cleaned == [cleaned]
+
+
+@pytest.mark.parametrize(
+    ("stdout", "returncode"),
+    [
+        pytest.param(_fixture("failed-model-unknown.json"), 0, id="empty-conversation-id"),
+        pytest.param(_fixture("failed-auth-required.json"), 1, id="empty-conversation-id-exit"),
+        pytest.param("not json at all", 0, id="malformed-output"),
+        pytest.param("", 0, id="empty-output"),
+    ],
+)
+def test_no_clean_runs_when_the_conversation_id_is_missing(
+    tmp_path: Path, stdout: str, returncode: int
+) -> None:
+    runner = _Agy(stdout=stdout, returncode=returncode)
+
+    with pytest.raises(ReasonerError):
+        _assess(_rung(runner, tmp_path))
+
+    assert runner.cleaned == []
+
+
+def test_no_clean_runs_after_a_timed_out_call_with_no_output(tmp_path: Path) -> None:
+    runner = _Agy(error=CommandError("agy did not finish in 120 seconds and was killed"))
+
+    with pytest.raises(ReasonerError, match="did not finish in 120 seconds"):
+        _assess(_rung(runner, tmp_path))
+
+    assert runner.cleaned == []
+
+
+def test_a_timed_out_call_with_an_id_in_its_output_is_still_cleaned(tmp_path: Path) -> None:
+    runner = _Agy(
+        error=CommandError("agy did not finish and was killed", output=_fixture(_ANSWER_FIXTURE))
+    )
+
+    with pytest.raises(ReasonerError, match="gave no usable answer"):
+        _assess(_rung(runner, tmp_path))
+
+    assert runner.cleaned == ["00000000-0000-4000-8000-000000000042"]
+
+
+@pytest.mark.parametrize(
+    ("clean_error", "clean_returncode"),
+    [
+        pytest.param(CommandError("clean did not finish"), 0, id="clean-error"),
+        pytest.param(None, 1, id="clean-exit"),
+    ],
+)
+def test_a_failing_clean_never_changes_the_answer(
+    tmp_path: Path, clean_error: CommandError | None, clean_returncode: int
+) -> None:
+    runner = _Agy(
+        stdout=_fixture(_ANSWER_FIXTURE),
+        clean_error=clean_error,
+        clean_returncode=clean_returncode,
+    )
+
+    assessed = _assess(_rung(runner, tmp_path))
+
+    assert assessed.verdict is Verdict.PROJECT_DEPENDENCY
+    assert assessed.manager == "pip"
+    assert assessed.package == "PyYAML"
+    assert assessed.call == CallRecord(
+        duration_ms=4234,
+        cost_usd=None,
+        usage={
+            "input_tokens": 10299,
+            "output_tokens": 415,
+            "thinking_tokens": 307,
+            "cache_read_tokens": 0,
+            "total_tokens": 10714,
+        },
+    )
+    assert runner.cleaned == ["00000000-0000-4000-8000-000000000042"]
+
+
+def test_a_failing_clean_never_hides_a_failed_call(tmp_path: Path) -> None:
+    runner = _Agy(
+        stdout=_fixture("g1b-reasoner-blocker-deny-all-literal.json"),
+        clean_error=CommandError("clean did not finish"),
+    )
+
+    with pytest.raises(ReasonerError, match="gave no structured answer"):
+        _assess(_rung(runner, tmp_path))
+
+    assert runner.cleaned == ["00000000-0000-4000-8000-000000000039"]
+
+
+def test_the_clean_call_uses_the_cleanup_timeout_not_the_call_timeout(tmp_path: Path) -> None:
+    runner = _Agy(stdout=_fixture(_ANSWER_FIXTURE))
+
+    _assess(_rung(runner, tmp_path))
+
+    assert runner.timeouts == [_TIMEOUT_S, _CLEANUP_TIMEOUT_S]
+
+
+def test_a_timed_out_clean_leaves_the_answer_unchanged(tmp_path: Path) -> None:
+    runner = _Agy(
+        stdout=_fixture(_ANSWER_FIXTURE),
+        clean_error=CommandError("agy did not finish in 23 seconds and was killed"),
+    )
+
+    assessed = _assess(_rung(runner, tmp_path))
+
+    assert assessed.verdict is Verdict.PROJECT_DEPENDENCY
+    assert assessed.manager == "pip"
+    assert assessed.package == "PyYAML"
+    assert assessed.call == CallRecord(
+        duration_ms=4234,
+        cost_usd=None,
+        usage={
+            "input_tokens": 10299,
+            "output_tokens": 415,
+            "thinking_tokens": 307,
+            "cache_read_tokens": 0,
+            "total_tokens": 10714,
+        },
+    )
+    assert runner.timeouts == [_TIMEOUT_S, _CLEANUP_TIMEOUT_S]

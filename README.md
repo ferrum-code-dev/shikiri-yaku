@@ -324,8 +324,9 @@ More cases, including engine-down signals and clean stops, are in
   rather than a boundary, because agy can read any file your user account can read. agy fails
   open when the hook times out, crashes or prints invalid output, and web search has no
   permission rule, so injected text could then send readable local files out or run commands; it keeps each
-  conversation under `~/.gemini/antigravity-cli/` and reads your own user settings and MCP
-  servers. See the [reference](docs/reference.md#reasoner-agy).
+  Expert conversation under `~/.gemini/antigravity-cli/` and reads your own user settings and MCP
+  servers. Reasoner rung conversations are removed after each call with `agy conversations clean --yes`.
+  See the [reference](docs/reference.md#reasoner-agy).
 - Codex and Muse Reasoner rungs can read any file your user account can read. A Muse Expert rung
   can also read any such file. It cannot write components outside the system temporary directory;
   its protection is the workspace boundary and the absent shell. Components under the system

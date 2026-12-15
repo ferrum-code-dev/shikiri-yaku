@@ -3,11 +3,14 @@
 The rung runs with no tool but the terminal answer. agy asks a workspace `PreToolUse` hook before
 each tool step, and the hook allows only `finish`: a hook that denies `finish` too drops the
 structured answer. The hook is written per call into the scratch directory, which is agy's working
-directory, so no workspace of the project is read.
+directory, so no workspace of the project is read. Each Reasoner call's agy conversation is
+removed after the call, success or failure, with `agy conversations clean --yes`; a failed clean
+never changes the answer.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shlex
 import sys
@@ -25,7 +28,7 @@ from shikiri_yaku.adapters.agents.common import (
     CliRung,
 )
 from shikiri_yaku.domain.classification import CallRecord
-from shikiri_yaku.ports import ExpertError
+from shikiri_yaku.ports import CommandError, ExpertError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -133,6 +136,14 @@ class _Envelope(BaseModel):
     conversation_id: str | None = None
 
 
+class _ConversationId(BaseModel):
+    """Only the `conversation_id` of an agy call, read even when the call failed."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    conversation_id: str | None = None
+
+
 class AgyRung(CliRung):
     """One agy model, with no tool but the terminal answer, and no lookups.
 
@@ -192,6 +203,22 @@ class AgyRung(CliRung):
         if envelope.structured_output is None:
             self._fail("its call gave no structured answer")
         return BlockerAnswer.model_validate(envelope.structured_output), _call_of(envelope)
+
+    @override
+    def _conversation_id(self, stdout: str) -> str | None:
+        try:
+            parsed = _ConversationId.model_validate_json(stdout)
+        except ValidationError:
+            return None
+        return parsed.conversation_id or None
+
+    @override
+    async def _cleanup_conversation(self, conversation_id: str | None) -> None:
+        if not conversation_id:
+            return
+        argv = ["agy", "conversations", "clean", "--yes", conversation_id]
+        with contextlib.suppress(CommandError):
+            await self._runner.run(argv, timeout_s=self._cleanup_timeout_s)
 
 
 class AgyExpert(CliExpert):
