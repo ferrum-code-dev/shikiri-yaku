@@ -189,8 +189,8 @@ resumed turn passes that turn's `event_id`). The fixed argument list is
 --json-schema <schema> --settings <settings> [--conversation <id>] [--add-dir <path>]...`, where
 the settings allow `mcp(expert-web_expert_web/web_fetch)` and `read_file(*)`, and deny `write_file(*)`,
 `read_url(*)` and `execute_url(*)` as defence in depth behind the hook. No rule covers `run_command`:
-agy 1.5.31 matches a command rule by its prefix, so `command(ls *)` would also allow
-`ls x && echo y > f`, and the hook alone decides. A resumed turn adds
+a probe of agy 1.5.31 showed that `command(ls *)` did not stop `ls x && echo y > f`, and deny rules
+for shell characters did not either, so the hook alone decides. A resumed turn adds
 `--conversation <id>`. Sketches come from `ExpertAnswer.image` as for every other adapter; the
 built-in `generate_image` stays denied. Like Codex, agy can read any file the user can read, so
 the scope is an instruction rather than a boundary. The residual risks are those listed under
