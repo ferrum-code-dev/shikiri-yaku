@@ -90,6 +90,7 @@ Replace the placeholders with model and effort values that the installed CLI acc
 | --- | ---: | --- | ---: |
 | `timeout_s` | 120 | `max_parallel` | 2 |
 | `cooldown_min` | 5 | `input_max_chars` | 4000 |
+| `cleanup_timeout_s` | 10 | | |
 
 #### Reasoner `agy`
 

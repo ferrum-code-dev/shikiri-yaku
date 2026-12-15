@@ -25,6 +25,7 @@ from shikiri_yaku.settings import (
     EXPERT_WEB_MAX_BYTES,
     EXPERT_WEB_MAX_REDIRECTS,
     EXPERT_WEB_TIMEOUT_S,
+    REASONER_CLEANUP_TIMEOUT_S,
 )
 
 if TYPE_CHECKING:
@@ -148,11 +149,13 @@ class CliRung(ABC):
         timeout_s: float,
         input_max_chars: int,
         scratch_root: Path,
+        cleanup_timeout_s: float = REASONER_CLEANUP_TIMEOUT_S,
     ) -> None:
         self._model = model
         self._effort = effort
         self._runner = runner
         self._timeout_s = timeout_s
+        self._cleanup_timeout_s = cleanup_timeout_s
         self._input_max_chars = input_max_chars
         self._scratch_root = scratch_root
         suffix = "" if effort is None else f":{effort}"

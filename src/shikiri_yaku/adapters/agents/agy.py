@@ -10,11 +10,11 @@ never changes the answer.
 
 from __future__ import annotations
 
-import asyncio
+import contextlib
 import json
 import shlex
 import sys
-from typing import TYPE_CHECKING, Final, cast, override
+from typing import TYPE_CHECKING, Final, override
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -28,7 +28,7 @@ from shikiri_yaku.adapters.agents.common import (
     CliRung,
 )
 from shikiri_yaku.domain.classification import CallRecord
-from shikiri_yaku.ports import ExpertError
+from shikiri_yaku.ports import CommandError, ExpertError
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -136,6 +136,14 @@ class _Envelope(BaseModel):
     conversation_id: str | None = None
 
 
+class _ConversationId(BaseModel):
+    """Only the `conversation_id` of an agy call, read even when the call failed."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    conversation_id: str | None = None
+
+
 class AgyRung(CliRung):
     """One agy model, with no tool but the terminal answer, and no lookups.
 
@@ -199,25 +207,18 @@ class AgyRung(CliRung):
     @override
     def _conversation_id(self, stdout: str) -> str | None:
         try:
-            record = json.loads(stdout)
-        except ValueError:
+            parsed = _ConversationId.model_validate_json(stdout)
+        except ValidationError:
             return None
-        if not isinstance(record, dict):
-            return None
-        value = cast("dict[str, object]", record).get("conversation_id")
-        return value if isinstance(value, str) and value else None
+        return parsed.conversation_id or None
 
     @override
     async def _cleanup_conversation(self, conversation_id: str | None) -> None:
         if not conversation_id:
             return
         argv = ["agy", "conversations", "clean", "--yes", conversation_id]
-        try:
-            await self._runner.run(argv, timeout_s=self._timeout_s)
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001, S110 -- a failed clean never changes the answer
-            pass
+        with contextlib.suppress(CommandError):
+            await self._runner.run(argv, timeout_s=self._cleanup_timeout_s)
 
 
 class AgyExpert(CliExpert):
