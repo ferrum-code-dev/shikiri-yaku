@@ -55,9 +55,14 @@ else:
     out = {"decision": "deny", "reason": "a Reasoner call answers without tools"}
 print(json.dumps(out))
 """
-_EXPERT_HOOK_SOURCE: Final = """\
+# keep: agy has no listing or search tool, so the Expert gets plain `ls`, `grep` and `find` calls
+_EXPERT_HOOK_SOURCE: Final = r"""\
 import json
+import re
 import sys
+
+LISTING = re.compile(r"(ls|grep|find)( [A-Za-z0-9_./=,+@%~*-]+)*")
+FIND_ACTION = re.compile(r" -(exec|execdir|ok|okdir|delete|fprint\w*|fls)( |$)")
 
 try:
     payload = json.loads(sys.stdin.read())
@@ -66,8 +71,16 @@ try:
     args = tool.get("args")
     if name == "finish":
         out = {"decision": "allow", "reason": "terminal answer step"}
-    elif name in {"read_file", "view_file", "list_dir", "grep_search", "find_by_name"}:
+    elif name in {"read_file", "view_file"}:
         out = {"decision": "allow", "reason": "read-only inspection"}
+    elif (
+        name == "run_command"
+        and isinstance(args, dict)
+        and isinstance(args.get("CommandLine"), str)
+        and LISTING.fullmatch(args["CommandLine"])
+        and not FIND_ACTION.search(args["CommandLine"])
+    ):
+        out = {"decision": "allow", "reason": "read-only listing"}
     elif (
         name == "call_mcp_tool"
         and isinstance(args, dict)
@@ -98,8 +111,8 @@ DENY_RULES: Final = json.dumps(
 EXPERT_SETTINGS: Final = json.dumps(
     {
         "permissions": {
-            "allow": ["mcp(expert-web_expert_web/web_fetch)"],
-            "deny": ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)"],
+            "allow": ["mcp(expert-web_expert_web/web_fetch)", "read_file(*)"],
+            "deny": ["write_file(*)", "read_url(*)", "execute_url(*)"],
         }
     }
 )

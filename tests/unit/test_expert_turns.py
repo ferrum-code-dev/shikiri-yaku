@@ -1548,6 +1548,16 @@ def test_svg_sketch_is_saved_and_delivered_once(
     assert not any(key.endswith(":progress") for key in _answer_keys(h))
 
 
+def test_comments_in_a_sketch_are_dropped_before_rendering(
+    build: Callable[..., Harness],
+) -> None:
+    renderer = FakeRenderer()
+    commented = SVG.replace("<text", "<!-- caption --><text")
+    h = build(ladder(Runner(answer={**ANSWER, "image": commented})), sketcher=renderer)
+    asyncio.run(h.ask.handle(_item(1, f"/expert {MESSAGES[0]}"), None))
+    assert renderer.drawings == [SVG]
+
+
 @pytest.mark.parametrize(
     "image",
     [
@@ -1560,6 +1570,9 @@ def test_svg_sketch_is_saved_and_delivered_once(
         SVG.replace('height="80"', 'height="2049"'),
         SVG.replace("Box", "a" * 100_001),
         SVG.replace("Box", "sk-123456789012345678901234567890"),
+        "<!DOCTYPE svg>" + SVG,
+        SVG.replace("<text", "<!-- never closed <text"),
+        SVG.replace("<text", "<!-- --><!DOCTYPE svg><text"),
     ],
 )
 def test_invalid_sketch_does_not_prevent_reply_or_tasks(
