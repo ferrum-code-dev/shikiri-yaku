@@ -1120,6 +1120,11 @@ def inbound_job(
             clock,
             approval_expiry_h=settings.handlers.infrastructure.approval_expiry_h,
             runner=install_runner,
+            final=JournalFinalEdits(
+                journal,
+                JournalReplies(journal, signals, OpStore(journal), channel_name=channel.name),
+                max_text=channel.max_text,
+            ),
         ),
         proposals=proposals,
         expert_turns=turns,
@@ -1174,6 +1179,11 @@ def goal_command(
         max_text=max_text,
         shared_chat=shared_chat,
         tool_names=tool_names,
+        final=JournalFinalEdits(
+            journal,
+            JournalReplies(journal, SignalStore(journal), OpStore(journal), channel_name=channel),
+            max_text=max_text,
+        ),
     )
 
 

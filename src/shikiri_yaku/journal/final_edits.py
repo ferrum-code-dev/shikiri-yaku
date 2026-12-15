@@ -125,6 +125,27 @@ class JournalFinalEdits:
                     (_BODY.dump_json(final).decode(), line, row["id"]),
                 )
 
+    def settle_install(self, op_id: int, line: str) -> None:
+        connection = self._database.connection
+        exact = f"install:{op_id}"
+        prefix = f"install:{op_id}:pending:%"
+        with self._database.transaction():
+            rows = connection.execute(
+                "SELECT id, body FROM messages "
+                "WHERE direction = :out AND delivery = :sent AND notice_key IS NOT NULL "
+                "AND (notice_key = :exact OR notice_key LIKE :prefix)",
+                {"out": Direction.OUT, "sent": Delivery.SENT, "exact": exact, "prefix": prefix},
+            ).fetchall()
+            for row in rows:
+                final = final_copy(_BODY.validate_json(row["body"]), line, self._max_text)
+                body = _BODY.dump_json(final).decode()
+                connection.execute(
+                    "UPDATE messages SET final_body = ?, final_line = NULL, final_edited = 0, "
+                    "refusal = NULL "
+                    "WHERE id = ? AND (final_body IS NULL OR final_body <> ?)",
+                    (body, row["id"], body),
+                )
+
     def settle_notice(
         self, notice_key: str, message: Message, *, conversation_id: int | None = None
     ) -> None:

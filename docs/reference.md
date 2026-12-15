@@ -439,8 +439,8 @@ The outcome depends on what Shikiru reports:
 
 - **Confirmed:** the bot replies with the task ID.
 - **Rejected:** the bot says the goal was not submitted.
-- **Connection failed after submission may have reached Shikiru:** the bot says the result is uncertain and offers **Submit again**. It never retries on its own.
-- **Crash after submission, before the acknowledgement was recorded:** after a restart, the same uncertain prompt with **Submit again** appears. Recovery marks the goal uncertain and does not send it again. Check the Shikiru project before you tap **Submit again**. The first request may have been accepted, so a retry can create a duplicate task.
+- **Connection failed after submission may have reached Shikiru:** the bot says the result is uncertain and offers **Submit again**. It never retries on its own. After the tap the prompt is edited to remove its button.
+- **Crash after submission, before the acknowledgement was recorded:** after a restart, the same uncertain prompt with **Submit again** appears. Recovery marks the goal uncertain and does not send it again. Check the Shikiru project before you tap **Submit again**. The first request may have been accepted, so a retry can create a duplicate task. After the tap the prompt is edited to remove its button.
 
 ### Task proposals
 
@@ -516,6 +516,7 @@ The model cannot supply a command. The code builds the argument list from one of
 - **Install:** tap only when you approve that exact command and its effect. The command runs on the Operator host, outside the component repositories, and only after the approval is recorded. It may update the dependencies of the installed tool.
 - **Decline:** runs nothing and forwards the original escalation to you.
 - **Expiry:** an approval expires after 24 hours by default (`approval_expiry_h`). `/pending` shows only approvals that are still valid and open.
+- **Decision:** after Install or Decline (and after expiry or void), the approval message is edited to remove its buttons and show the outcome; a failed edit does not block the op, and a copy that cannot be edited keeps its buttons but a stale tap still changes nothing.
 
 ## Automatic actions
 

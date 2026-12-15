@@ -212,7 +212,8 @@ Open questions are reminded after 4 hours, then every 24 hours.
 **Install approvals** show the tool, the exact command and its effect. Code builds the install
 command from a fixed recipe, such as `uv tool install` or `brew install`. **Install**
 runs that exact command on the Operator host, and only after you tap it. **Decline** runs nothing.
-Approvals expire after 24 hours.
+Approvals expire after 24 hours. After Install or Decline the approval message is edited to
+remove its buttons and show the outcome; a failed edit leaves the buttons but the op still wins.
 
 In an admin conversation, the Expert may propose a command for a listed admin to approve or
 decline. **Run** executes the exact command as the service user on the host. Review it and its

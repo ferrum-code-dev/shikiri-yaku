@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from shikiri_yaku.domain.signal import Signal
     from shikiri_yaku.ports import (
         Clock,
+        FinalEdits,
         Forwarder,
         InstallLog,
         InstallOp,
@@ -40,6 +41,10 @@ EXPIRED_NOTE: Final = "This install approval expired; no host command was run."
 VOID_NOTE: Final = "This escalation is no longer open; the install approval is void."
 REPLACED_NOTE: Final = "A newer install approval replaced this one; this one is void."
 CANCELLED_NOTE: Final = "The task was cancelled; no host command was run."
+APPROVED_FINAL: Final = "Install approved."
+DECLINED_FINAL: Final = "Install declined."
+EXPIRED_FINAL: Final = "Install expired."
+VOID_FINAL: Final = "Install void."
 _INSTALL: Final = "i"
 _DECLINE: Final = "x"
 
@@ -57,6 +62,7 @@ class InstallApprovalReplies:
         *,
         approval_expiry_h: int,
         runner: InstallRunner,
+        final: FinalEdits | None = None,
     ) -> None:
         self._installs = installs
         self._clients = clients
@@ -65,6 +71,11 @@ class InstallApprovalReplies:
         self._clock = clock
         self._expiry_h = approval_expiry_h
         self._runner = runner
+        self._final = final
+
+    def _settle(self, op_id: int, line: str) -> None:
+        if self._final is not None:
+            self._final.settle_install(op_id, line)
 
     async def handle(
         self,
@@ -86,13 +97,18 @@ class InstallApprovalReplies:
         self, operation: InstallOp, origin: ReplyOrigin, verb: Literal["i", "x"]
     ) -> None:
         state = operation.state
+        # keep: a copy sent before the edit still loses its buttons on a stale tap
         if state == INSTALL_DECLINED and verb == _DECLINE:
+            self._settle(operation.id, DECLINED_FINAL)
             await self._forward(origin)
         elif state == INSTALL_EXPIRED:
+            self._settle(operation.id, EXPIRED_FINAL)
             self._notice(origin, origin.key, INSTALL_EXPIRED, EXPIRED_NOTE)
         elif state == INSTALL_VOID:
+            self._settle(operation.id, VOID_FINAL)
             await self._void_notice(origin)
         elif state == INSTALL_FAILED and operation.failure_reason == TASK_CANCELLED_REASON:
+            self._settle(operation.id, VOID_FINAL)
             self._notice(origin, origin.key, INSTALL_FAILED, CANCELLED_NOTE)
 
     async def _decide(
@@ -108,16 +124,20 @@ class InstallApprovalReplies:
 
         if verb == _INSTALL:
             if self._installs.approve_install(operation.id, origin.number, now):
+                self._settle(operation.id, APPROVED_FINAL)
                 self._runner.start(operation.id)
         elif self._installs.decline_install(operation.id, origin.number, now):
+            self._settle(operation.id, DECLINED_FINAL)
             await self._forward(origin)
 
     def _expire(self, operation: InstallOp, origin: ReplyOrigin, now: datetime) -> None:
         if self._installs.expire_install(operation.id, origin.number, now):
+            self._settle(operation.id, EXPIRED_FINAL)
             self._notice(origin, origin.key, INSTALL_EXPIRED, EXPIRED_NOTE)
 
     def _void(self, operation: InstallOp, origin: ReplyOrigin, now: datetime) -> None:
         if self._installs.void_install(operation.id, origin.number, now):
+            self._settle(operation.id, VOID_FINAL)
             self._notice(origin, origin.key, INSTALL_VOID, VOID_NOTE)
 
     async def _void_notice(self, origin: ReplyOrigin) -> None:
