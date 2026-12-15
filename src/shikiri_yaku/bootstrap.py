@@ -816,6 +816,7 @@ def reasoner_rungs(
             timeout_s=share_s,
             input_max_chars=config.input_max_chars,
             scratch_root=scratch_root,
+            cleanup_timeout_s=config.cleanup_timeout_s,
         )
         for rung in config.ladder
     ]

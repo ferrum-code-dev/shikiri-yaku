@@ -79,6 +79,7 @@ BUTTON_LABEL_MAX_CHARS: Final = 30
 NOTICE_TASKS_MAX: Final = 10
 
 REASONER_TIMEOUT_S: Final = 120
+REASONER_CLEANUP_TIMEOUT_S: Final = 10
 REASONER_COOLDOWN_MIN: Final = 5
 REASONER_MAX_PARALLEL: Final = 2
 REASONER_INPUT_MAX_CHARS: Final = 4000
@@ -262,6 +263,7 @@ type _Rung = Annotated[LadderRung, BeforeValidator(_split_rung)]
 class ReasonerSettings(_FrozenModel):
     ladder: Annotated[tuple[_Rung, ...], _AT_LEAST_ONE]
     timeout_s: PositiveInt = REASONER_TIMEOUT_S
+    cleanup_timeout_s: PositiveInt = REASONER_CLEANUP_TIMEOUT_S
     cooldown_min: PositiveInt = REASONER_COOLDOWN_MIN
     max_parallel: PositiveInt = REASONER_MAX_PARALLEL
     input_max_chars: PositiveInt = REASONER_INPUT_MAX_CHARS
