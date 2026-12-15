@@ -73,9 +73,9 @@ class InstallApprovalReplies:
         self._runner = runner
         self._final = final
 
-    def _settle(self, origin: ReplyOrigin, line: str) -> None:
+    def _settle(self, op_id: int, line: str) -> None:
         if self._final is not None:
-            self._final.settle(origin.number, line)
+            self._final.settle_install(op_id, line)
 
     async def handle(
         self,
@@ -99,16 +99,16 @@ class InstallApprovalReplies:
         state = operation.state
         # keep: a copy sent before the edit still loses its buttons on a stale tap
         if state == INSTALL_DECLINED and verb == _DECLINE:
-            self._settle(origin, DECLINED_FINAL)
+            self._settle(operation.id, DECLINED_FINAL)
             await self._forward(origin)
         elif state == INSTALL_EXPIRED:
-            self._settle(origin, EXPIRED_FINAL)
+            self._settle(operation.id, EXPIRED_FINAL)
             self._notice(origin, origin.key, INSTALL_EXPIRED, EXPIRED_NOTE)
         elif state == INSTALL_VOID:
-            self._settle(origin, VOID_FINAL)
+            self._settle(operation.id, VOID_FINAL)
             await self._void_notice(origin)
         elif state == INSTALL_FAILED and operation.failure_reason == TASK_CANCELLED_REASON:
-            self._settle(origin, VOID_FINAL)
+            self._settle(operation.id, VOID_FINAL)
             self._notice(origin, origin.key, INSTALL_FAILED, CANCELLED_NOTE)
 
     async def _decide(
@@ -124,20 +124,20 @@ class InstallApprovalReplies:
 
         if verb == _INSTALL:
             if self._installs.approve_install(operation.id, origin.number, now):
-                self._settle(origin, APPROVED_FINAL)
+                self._settle(operation.id, APPROVED_FINAL)
                 self._runner.start(operation.id)
         elif self._installs.decline_install(operation.id, origin.number, now):
-            self._settle(origin, DECLINED_FINAL)
+            self._settle(operation.id, DECLINED_FINAL)
             await self._forward(origin)
 
     def _expire(self, operation: InstallOp, origin: ReplyOrigin, now: datetime) -> None:
         if self._installs.expire_install(operation.id, origin.number, now):
-            self._settle(origin, EXPIRED_FINAL)
+            self._settle(operation.id, EXPIRED_FINAL)
             self._notice(origin, origin.key, INSTALL_EXPIRED, EXPIRED_NOTE)
 
     def _void(self, operation: InstallOp, origin: ReplyOrigin, now: datetime) -> None:
         if self._installs.void_install(operation.id, origin.number, now):
-            self._settle(origin, VOID_FINAL)
+            self._settle(operation.id, VOID_FINAL)
             self._notice(origin, origin.key, INSTALL_VOID, VOID_NOTE)
 
     async def _void_notice(self, origin: ReplyOrigin) -> None:

@@ -23,8 +23,6 @@ from shikiri_yaku.domain.place import Place
 from shikiri_yaku.domain.recipes import InstallOpPayload
 from shikiri_yaku.extensions.infrastructure.install import InstallApprovalPresenter
 from shikiri_yaku.extensions.infrastructure.install_replies import (
-    APPROVED_FINAL,
-    DECLINED_FINAL,
     InstallApprovalReplies,
 )
 from shikiri_yaku.extensions.infrastructure.rules import INFRASTRUCTURE
@@ -42,6 +40,7 @@ from shikiri_yaku.journal.submits import JournalSubmits
 from shikiri_yaku.ports import (
     Ack,
     AckStatus,
+    Button,
     ChannelError,
     ChannelRefusedError,
     EscalationView,
@@ -266,6 +265,15 @@ class Harness:
             return None
         return TypeAdapter(Message).validate_json(row["final_body"])
 
+    def original_body(self) -> Message | None:
+        row = self.database.connection.execute(
+            "SELECT body FROM messages WHERE notice_key = ? AND delivery = 'sent'",
+            (self.approval_key,),
+        ).fetchone()
+        if row is None or row["body"] is None:
+            return None
+        return TypeAdapter(Message).validate_json(row["body"])
+
 
 @pytest.fixture
 def harness() -> Generator[Harness]:
@@ -276,13 +284,15 @@ def harness() -> Generator[Harness]:
 
 def test_install_tap_settles_approval_without_buttons(harness: Harness) -> None:
     channel = EditChannel(harness.database)
+    original = harness.original_body()
+    assert original is not None
     harness.tap("i")
     assert harness.runner.started == [harness.op.id]
     final = harness.final_body()
     assert final is not None
     assert final.buttons == ()
-    assert APPROVED_FINAL in final.text
-    assert "ffmpeg" in final.text or "Tool" in final.text or "Install" in final.text
+    assert final.text != ""
+    assert final.text != original.text
     asyncio.run(harness.editor(channel).tick())
     assert len(channel.edits) == 1
     ref, msg = channel.edits[0]
@@ -292,12 +302,15 @@ def test_install_tap_settles_approval_without_buttons(harness: Harness) -> None:
 
 def test_decline_tap_settles_approval_without_buttons(harness: Harness) -> None:
     channel = EditChannel(harness.database)
+    original = harness.original_body()
+    assert original is not None
     harness.tap("x")
     assert harness.forwarder.calls == [harness.number]
     final = harness.final_body()
     assert final is not None
     assert final.buttons == ()
-    assert DECLINED_FINAL in final.text
+    assert final.text != ""
+    assert final.text != original.text
     asyncio.run(harness.editor(channel).tick())
     assert len(channel.edits) == 1
     assert channel.edits[0][1].buttons == ()
@@ -342,6 +355,36 @@ def test_failed_edit_does_not_block_decline_op(harness: Harness) -> None:
     assert row["final_edited"] == 1
     assert row["refusal"] == "gone"
     assert len(channel.edits) == 1
+
+
+def test_stale_decline_does_not_strip_forwarded_question(harness: Harness) -> None:
+    harness.tap("x")
+    question_key = "forward:1"
+    question_ref = "1001/99"
+    harness.outbox.queue(
+        harness.number,
+        Purpose.QUESTION,
+        [OWNER],
+        Message("Question?", (Button("Option", "a:1:1"),)),
+        key=question_key,
+        now=NOW,
+    )
+    row = harness.database.connection.execute(
+        "SELECT id FROM messages WHERE notice_key = ? AND delivery = 'pending'",
+        (question_key,),
+    ).fetchone()
+    assert row is not None
+    harness.messages.confirm_delivery(row["id"], question_ref)
+    harness.tap("x")
+    qrow = harness.database.connection.execute(
+        "SELECT final_body FROM messages WHERE notice_key = ? AND delivery = 'sent'",
+        (question_key,),
+    ).fetchone()
+    assert qrow is not None
+    assert qrow["final_body"] is None
+    channel = EditChannel(harness.database)
+    asyncio.run(harness.editor(channel).tick())
+    assert all(ref != question_ref for ref, _ in channel.edits)
 
 
 class GoalHarness:

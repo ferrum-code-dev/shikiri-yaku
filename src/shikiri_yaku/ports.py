@@ -1190,6 +1190,14 @@ class FinalEdits(Protocol):
         """
         ...
 
+    def settle_install(self, op_id: int, line: str) -> None:
+        """Record, for each sent install copy of this op, its text with line and no buttons.
+
+        Only `install:{op_id}` and `install:{op_id}:pending:%` are settled, with final_line NULL,
+        so a forwarded question and a newer approval keep their buttons.
+        """
+        ...
+
     def pending_for(self, conversation_id: int) -> bool:
         """Return whether a copy tagged with this conversation still waits for its final edit.
 
