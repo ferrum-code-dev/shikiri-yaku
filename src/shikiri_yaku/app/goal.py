@@ -22,13 +22,22 @@ if TYPE_CHECKING:
 
     from shikiri_yaku.app.submit import Submitter
     from shikiri_yaku.domain.inbound import Inbound
-    from shikiri_yaku.ports import Clock, Outbox, Places, ReplyLog, ShikiruClient, SubmitOp
+    from shikiri_yaku.ports import (
+        Clock,
+        FinalEdits,
+        Outbox,
+        Places,
+        ReplyLog,
+        ShikiruClient,
+        SubmitOp,
+    )
 
 _WORDS: Final = 3
 _IMPLIED_WORDS: Final = 2
 _ASK_HEAD: Final = "I may have submitted this already: "
 _ASK_TAIL: Final = ". Check /status, or tap Submit again."
 _SUBMIT_AGAIN: Final = "Submit again"
+RESUBMITTED_FINAL: Final = "Resubmitted."
 
 
 class GoalCommand:
@@ -55,6 +64,7 @@ class GoalCommand:
         max_text: int,
         shared_chat: bool = False,
         tool_names: Collection[str] = (),
+        final: FinalEdits | None = None,
     ) -> None:
         self._submitter = submitter
         self._log = log
@@ -65,6 +75,7 @@ class GoalCommand:
         self._max_text = max_text
         self._shared_chat = shared_chat
         self._tool_names = tool_names
+        self._final = final
 
     async def handle(self, item: Inbound) -> None:
         component, request = self._parse(item)
@@ -99,6 +110,8 @@ class GoalCommand:
             return
         op = await self._submitter.retry(callback[1], item.id)
         if op is not None:
+            if self._final is not None:
+                self._final.settle_notice(f"submit:{callback[1]}", Message(RESUBMITTED_FINAL))
             self._report(op)
 
     async def submit_tool(
