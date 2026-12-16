@@ -206,10 +206,11 @@ built-in `generate_image` stays denied. Like Codex, agy can read any file the us
 the scope is an instruction rather than a boundary. The residual risks are those listed under
 [the agy limits](#reasoner-agy): the hook fails open on timeout, crash or invalid output, web
 search has no permission rule, subagents were observed to start despite one, a failing hook also
-leaves commands unguarded, Expert conversations stay under `~/.gemini/antigravity-cli/`, and
-user settings and MCP servers are read. Reasoner rung conversations are removed after each call;
-Expert conversations are removed when the Operator's conversation ends or its session is replaced,
-with the same clean command on a best-effort basis, and otherwise stay under
+leaves commands unguarded, and user settings and MCP servers are read. Reasoner rung
+conversations are removed after each call; Expert conversations are removed when the Operator's
+conversation ends or its session is replaced or dropped (an answer withheld or refused), with the
+same clean command on a best-effort basis.
+A crash before the clean or a failed clean can leave an Expert conversation under
 `~/.gemini/antigravity-cli/`.
 Muse cannot write components outside the system temporary directory; its file protection is the
 workspace boundary and the absent shell. Components under the system temporary directory are

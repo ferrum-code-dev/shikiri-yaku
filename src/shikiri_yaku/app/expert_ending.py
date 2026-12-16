@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import shutil
-from contextlib import suppress
 from typing import TYPE_CHECKING, Final, Protocol
 
 from shikiri_yaku.app.expert import closed_reply, open_reply_keys
 from shikiri_yaku.app.expert_runs import conversation_directory
+from shikiri_yaku.app.expert_sessions import end_session
 from shikiri_yaku.domain.expert import MODE_ADMIN, MODE_EXPERT
 from shikiri_yaku.domain.outbound import Purpose
 from shikiri_yaku.domain.signal import OPERATOR_SCOPE, Kind
@@ -24,9 +24,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from shikiri_yaku.app.expert_runs import ConversationRuns
-    from shikiri_yaku.domain.expert import ConversationRecord, ExpertSession
+    from shikiri_yaku.domain.expert import ConversationRecord
     from shikiri_yaku.domain.place import Place
-    from shikiri_yaku.ports import Clock, ExpertRung, FinalEdits, Outbox, Places, Rooms
+    from shikiri_yaku.ports import Clock, ExpertRung, FinalEdits, Outbox, Places, Reporter, Rooms
 
 _REFUSED_DELETION: Final = (
     "The channel refused to delete the room for Expert conversation {number}. The conversation "
@@ -78,6 +78,7 @@ class ExpertEnding:
         admin_idle: timedelta,
         final: FinalEdits,
         rungs: Sequence[ExpertRung],
+        reporter: Reporter | None = None,
     ) -> None:
         self._log = log
         self._runs = runs
@@ -85,6 +86,7 @@ class ExpertEnding:
         self._places = places
         self._outbox = outbox
         self._clock = clock
+        self._reporter = reporter
         self._directory = directory
         self._retention = retention
         self._admin_idle = admin_idle
@@ -104,7 +106,7 @@ class ExpertEnding:
         self._close_reply(row)
         await self._runs.stop(conversation_id)
         if row.room is None:
-            await self._end_session(row.session)
+            await end_session(self._rungs, row.session, reporter=self._reporter)
             return
         try:
             await self._rooms.delete(row.room)
@@ -114,7 +116,7 @@ class ExpertEnding:
                 return
         except ChannelError:
             return
-        await self._end_session(row.session)
+        await end_session(self._rungs, row.session, reporter=self._reporter)
         self._erase_when_settled(row.id, row.room)
 
     async def room_gone(self, conversation_id: int, place: Place) -> None:
@@ -133,7 +135,7 @@ class ExpertEnding:
             return
         self._close_reply(row)
         await self._runs.stop(conversation_id)
-        await self._end_session(row.session)
+        await end_session(self._rungs, row.session, reporter=self._reporter)
         self._erase_when_settled(row.id, room)
 
     async def sweep(self) -> None:
@@ -171,15 +173,6 @@ class ExpertEnding:
         if path.exists():
             shutil.rmtree(path)
 
-    async def _end_session(self, session: ExpertSession | None) -> None:
-        if session is None:
-            return
-        rung = _rung_for(self._rungs, session)
-        if rung is None:
-            return
-        with suppress(Exception):
-            await rung.end_session(session.session_id)
-
     def _report_refusal(self, row: ConversationRecord) -> None:
         self._outbox.queue(
             None,
@@ -189,9 +182,3 @@ class ExpertEnding:
             key=_DELETION_KEY.format(number=row.id),
             now=self._clock.now(),
         )
-
-
-def _rung_for(rungs: Sequence[ExpertRung], session: ExpertSession) -> ExpertRung | None:
-    if 0 <= session.rung < len(rungs) and rungs[session.rung].provider == session.provider:
-        return rungs[session.rung]
-    return next((rung for rung in rungs if rung.provider == session.provider), None)

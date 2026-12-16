@@ -89,6 +89,14 @@ class Reporter:
         raise AssertionError(line)
 
 
+class RecordingReporter:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def report(self, line: str) -> None:
+        self.lines.append(line)
+
+
 class Client:
     async def list_tasks(self, statuses: object = None) -> list[ShikiruTask]:
         del statuses
@@ -200,7 +208,13 @@ class RefusingThreadChannel:
 
 
 class Harness:
-    def __init__(self, path: Path, expert: Expert, client: Client) -> None:
+    def __init__(
+        self,
+        path: Path,
+        expert: Expert,
+        client: Client,
+        session_reporter: RecordingReporter | None = None,
+    ) -> None:
         self.database = Database.open(":memory:")
         self.log = Conversations(self.database)
         self.outbox = JournalOutbox(self.database, MessageStore(self.database, Reporter()))
@@ -209,6 +223,7 @@ class Harness:
         self.directory = path
         self.runs = ConversationRuns()
         self.rungs: list[FakeRung] = []
+        self.session_reporter = session_reporter
         replies = JournalReplies(
             self.database, SignalStore(self.database), OpStore(self.database), channel_name=CHANNEL
         )
@@ -225,6 +240,7 @@ class Harness:
             admin_idle=timedelta(minutes=15),
             final=self.final,
             rungs=self.rungs,
+            reporter=cast("Reporter | None", self.session_reporter),
         )
         clients = {"api": cast("ShikiruClient", client)}
         self.turns = ExpertTurns(
@@ -257,6 +273,8 @@ class Harness:
             ),
             max_text=MESSAGE_TEXT_LIMIT,
             max_file_bytes=DOWNLOAD_LIMIT_BYTES,
+            rungs=self.rungs,
+            reporter=cast("Reporter | None", self.session_reporter),
         )
 
     def open_conversation(self, update_id: int, thread: int, *, origin_chat: int = CHAT) -> int:
@@ -310,8 +328,18 @@ class Harness:
 def build(tmp_path: Path) -> Generator[Callable[..., Harness]]:
     made: list[Harness] = []
 
-    def make(expert: AnsweringExpert | None = None, client: Client | None = None) -> Harness:
-        harness = Harness(tmp_path, expert or AnsweringExpert(), client or Client())
+    def make(
+        expert: AnsweringExpert | None = None,
+        client: Client | None = None,
+        *,
+        session_reporter: RecordingReporter | None = None,
+    ) -> Harness:
+        harness = Harness(
+            tmp_path,
+            expert or AnsweringExpert(),
+            client or Client(),
+            session_reporter=session_reporter,
+        )
         made.append(harness)
         return harness
 
@@ -444,6 +472,33 @@ def test_a_failing_session_end_never_blocks_the_ending(
     assert rung.ended == ["session-1"]
     assert h.remaining(target) == 0
     assert not conversation_directory(h.directory, target).exists()
+
+
+@pytest.mark.parametrize(
+    "end",
+    _ENDINGS,
+    ids=_ENDING_IDS,
+)
+def test_a_failing_session_end_is_reported_and_never_blocks(
+    build: Callable[..., Harness],
+    end: Callable[[Harness, int, int], Awaitable[None]],
+) -> None:
+    reporter = RecordingReporter()
+    h = build(session_reporter=reporter)
+    rung = FakeRung(fail=True)
+    h.rungs.append(rung)
+    target = h.open_conversation(CREATED, TARGET_THREAD)
+    _store_session(h, target, "session-1")
+
+    asyncio.run(end(h, target, TARGET_THREAD))
+
+    assert rung.ended == ["session-1"]
+    assert h.remaining(target) == 0
+    assert len(reporter.lines) == 1
+    line = reporter.lines[0]
+    assert "session-1" not in line
+    assert "expert session end failed" in line
+    assert "RuntimeError" in line
 
 
 def test_an_ending_without_a_session_ends_no_session(build: Callable[..., Harness]) -> None:

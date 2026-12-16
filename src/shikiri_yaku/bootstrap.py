@@ -323,9 +323,9 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
     }
     clock = SystemClock() if clock is None else clock
     commands = ProcessCommandRunner() if commands is None else commands
-    reasoning = build_reasoner(settings, directory, journal, clock, commands)
-    expert, expert_rungs = build_expert(settings, clock, commands, directory)
     reporter = StderrReporter()
+    reasoning = build_reasoner(settings, directory, journal, clock, commands)
+    expert, expert_rungs = build_expert(settings, clock, commands, directory, reporter=reporter)
     clients = {
         component.name: shikiru_client(settings, component, clock, link)
         for component in settings.components
@@ -482,6 +482,7 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
                 journal, _journal_replies(journal, channel.name), max_text=channel.max_text
             ),
             rungs=expert_rungs,
+            reporter=reporter,
         )
         admin_executor = None
         if settings.admin is not None:
@@ -548,6 +549,8 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
             proposals=proposals,
             downloads=channel.downloads,
             sketches=sketches,
+            rungs=expert_rungs,
+            reporter=reporter,
             admins=admins,
             known_secrets=channel.secrets,
             admin_executor=admin_executor,
@@ -739,7 +742,12 @@ def _check_ladder(section: str, ladder: Sequence[LadderRung]) -> None:
 
 
 def build_expert(
-    settings: Settings, clock: Clock, commands: CommandRunner, directory: Path
+    settings: Settings,
+    clock: Clock,
+    commands: CommandRunner,
+    directory: Path,
+    *,
+    reporter: Reporter,
 ) -> tuple[LadderExpert | None, list[ExpertRung]]:
     """Build the optional Expert and its probes."""
     expert_rungs = (
@@ -766,6 +774,7 @@ def build_expert(
         else LadderExpert(
             expert_rungs,
             clock,
+            reporter,
             cooldown=timedelta(minutes=settings.expert.cooldown_min),
             max_parallel=settings.expert.max_parallel,
             handoff_turns=settings.expert.handoff_turns,

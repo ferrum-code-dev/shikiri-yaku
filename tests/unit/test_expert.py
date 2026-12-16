@@ -538,6 +538,58 @@ def test_ladder_reports_exhaustion(tmp_path: Path) -> None:
         asyncio.run(ladder.turn(ExpertRequest(tmp_path, {"api": tmp_path}, "hello")))
 
 
+class RecordingReporter:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def report(self, line: str) -> None:
+        self.lines.append(line)
+
+
+@pytest.mark.parametrize(("fail", "reported"), [(False, False), (True, True)], ids=["ok", "fails"])
+def test_ladder_session_end_reporting(
+    tmp_path: Path,
+    fail: bool,  # noqa: FBT001 -- table columns
+    reported: bool,  # noqa: FBT001 -- table columns
+) -> None:
+    class Failing(Rung):
+        async def end_session(self, session_id: str) -> None:
+            self.ended.append(session_id)
+            if fail:
+                msg = "clean failed"
+                raise RuntimeError(msg)
+
+    reporter = RecordingReporter()
+    first, second = Failing("claude"), Rung("codex")
+    ladder = LadderExpert(
+        [first, second],
+        Clock(),
+        reporter,
+        cooldown=timedelta(minutes=5),
+        max_parallel=1,
+        handoff_turns=2,
+        timeout_s=20,
+    )
+
+    async def run() -> ExpertResult:
+        initial = await ladder.turn(ExpertRequest(tmp_path, {"api": tmp_path}, "first"))
+        first.down = True
+        return await ladder.turn(
+            ExpertRequest(tmp_path, {"api": tmp_path}, "next", session=initial.session)
+        )
+
+    switched = asyncio.run(run())
+    assert first.ended == ["session"]
+    assert switched.session.provider == "codex"
+    assert (reporter.lines != []) is reported
+    if reported:
+        line = reporter.lines[0]
+        assert "expert session end failed" in line
+        assert "claude" in line
+        assert "RuntimeError" in line
+        assert "Useful facts" not in line
+
+
 @pytest.mark.parametrize(
     ("stored", "image"),
     [
