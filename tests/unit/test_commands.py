@@ -93,7 +93,17 @@ def test_a_child_outliving_its_leader_is_killed_at_the_timeout() -> None:
         _run(["/bin/sh", "-c", "sleep 60 & child=$!; printf '%s\\n' \"$child\""], _GROUP_TIMEOUT_S)
 
     child = int(error.value.output.strip())
-    assert not _alive(child)
+    _assert_gone(child)
+
+
+def _assert_gone(pid: int) -> None:
+    # keep: a killed child stays visible to os.kill until init reaps it, a few ms under load
+    for _ in range(_CHILD_PID_ATTEMPTS):
+        if not _alive(pid):
+            return
+        threading.Event().wait(_CHILD_PID_WAIT_S)
+    os.kill(pid, signal.SIGKILL)
+    pytest.fail("the child of the killed command is still running")
 
 
 def _alive(pid: int) -> bool:
@@ -117,13 +127,7 @@ def test_a_timeout_kills_a_child_that_ignores_sigterm(tmp_path: Path) -> None:
         _run([sys.executable, "-c", parent], _START_WAIT_S)
 
     child = int(pid_file.read_text(encoding="utf-8"))
-    for _ in range(_CHILD_PID_ATTEMPTS):
-        if not _alive(child):
-            break
-        threading.Event().wait(_CHILD_PID_WAIT_S)
-    else:
-        os.kill(child, signal.SIGKILL)
-        pytest.fail("the child of the killed command is still running")
+    _assert_gone(child)
 
 
 def _wait_for_file(path: Path) -> None:
@@ -202,13 +206,7 @@ def test_admin_timeout_kills_group_and_redacts_output(tmp_path: Path) -> None:
     assert result.returncode is None
     assert result.output.startswith("******")
     child = int(result.output.removeprefix("******"))
-    for _ in range(_CHILD_PID_ATTEMPTS):
-        if not _alive(child):
-            break
-        threading.Event().wait(_CHILD_PID_WAIT_S)
-    else:
-        os.kill(child, signal.SIGKILL)
-        pytest.fail("child survived the timeout")
+    _assert_gone(child)
     assert not result.cut
 
 
