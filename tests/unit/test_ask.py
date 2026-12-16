@@ -194,6 +194,7 @@ class Harness:
             final=JournalFinalEdits(
                 self.database, cast("JournalReplies", None), max_text=MESSAGE_TEXT_LIMIT
             ),
+            rungs=[],
         )
         clients = clients or {name: cast("ShikiruClient", Client()) for name in ("api", "web")}
         self.turns = ExpertTurns(
@@ -1155,6 +1156,7 @@ def test_an_idle_admin_conversation_ends_but_an_expert_one_does_not(tmp_path: Pa
         final=JournalFinalEdits(
             h.database, cast("JournalReplies", None), max_text=MESSAGE_TEXT_LIMIT
         ),
+        rungs=[],
     )
     asyncio.run(ending.sweep())
     admin, expert = h.log.get(1), h.log.get(2)
@@ -1239,9 +1241,13 @@ def test_loaded_secret_is_not_stored_or_given_to_another_provider(
             self.provider = self.name = provider
             self.calls: list[tuple[ExpertRequest, str | None]] = []
             self.down = False
+            self.ended: list[str] = []
 
         async def probe(self) -> None:
             pass
+
+        async def end_session(self, session_id: str) -> None:
+            self.ended.append(session_id)
 
         async def turn(
             self, request: ExpertRequest, *, session_id: str | None, handoff: str | None

@@ -1278,6 +1278,13 @@ class ExpertRung(Protocol):
 
     async def probe(self) -> None: ...
 
+    async def end_session(self, session_id: str) -> None:
+        """Clean the agent session that ended, best effort; nothing to clean does nothing.
+
+        A failure never blocks the ending.
+        """
+        ...
+
 
 class ExpertError(Exception):
     """An Expert rung or ladder could not produce a usable answer."""

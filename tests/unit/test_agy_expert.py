@@ -15,6 +15,9 @@ from shikiri_yaku.adapters.agents.agy import (
     HOOK_TIMEOUT_S,
     AgyExpert,
 )
+from shikiri_yaku.adapters.agents.claude import ClaudeExpert
+from shikiri_yaku.adapters.agents.codex import CodexExpert
+from shikiri_yaku.adapters.agents.muse import MuseExpert
 from shikiri_yaku.adapters.commands import ProcessCommandRunner
 from shikiri_yaku.domain.expert import AdminAnswer, ExpertRequest
 from shikiri_yaku.ports import CommandError, CommandResult, CommandRunner, ExpertError
@@ -521,3 +524,79 @@ def test_the_version_probe_for_doctor(tmp_path: Path) -> None:
     rung = AgyExpert(_MODEL, probe, effort=None, timeout_s=_TIMEOUT_S)
     asyncio.run(rung.probe())
     assert probe.argv == ["agy", "--version"]
+
+
+class _Clean(CommandRunner):
+    def __init__(self, *, error: CommandError | None = None) -> None:
+        self.error = error
+        self.calls: list[tuple[list[str], float]] = []
+
+    @override
+    async def run(
+        self,
+        argv: Sequence[str],
+        *,
+        timeout_s: float,
+        cwd: Path | None = None,
+        env: Mapping[str, str] | None = None,
+        stdin: str | None = None,
+    ) -> CommandResult:
+        del cwd, env, stdin
+        self.calls.append((list(argv), timeout_s))
+        if self.error is not None:
+            raise self.error
+        return CommandResult(returncode=0, stdout="", stderr="")
+
+
+_CLEAN_TIMEOUT_S: Final = 23
+
+
+def test_ending_a_session_runs_the_clean_call_with_the_cleanup_timeout() -> None:
+    runner = _Clean()
+    rung = AgyExpert(
+        _MODEL, runner, effort=None, timeout_s=_TIMEOUT_S, cleanup_timeout_s=_CLEAN_TIMEOUT_S
+    )
+
+    asyncio.run(rung.end_session(_SESSION))
+
+    assert runner.calls == [
+        (["agy", "conversations", "clean", "--yes", _SESSION], _CLEAN_TIMEOUT_S)
+    ]
+
+
+def test_a_failed_clean_is_ignored() -> None:
+    runner = _Clean(error=CommandError("clean did not finish"))
+    rung = AgyExpert(_MODEL, runner, effort=None, timeout_s=_TIMEOUT_S)
+
+    asyncio.run(rung.end_session(_SESSION))
+
+    assert len(runner.calls) == 1
+
+
+def test_an_empty_session_cleans_nothing() -> None:
+    runner = _Clean()
+    rung = AgyExpert(_MODEL, runner, effort=None, timeout_s=_TIMEOUT_S)
+
+    asyncio.run(rung.end_session(""))
+
+    assert runner.calls == []
+
+
+@pytest.mark.parametrize(
+    ("expert_class", "name"),
+    [
+        (ClaudeExpert, "claude"),
+        (CodexExpert, "codex"),
+        (MuseExpert, "muse"),
+    ],
+)
+def test_the_other_adapters_do_nothing_on_session_end(
+    expert_class: type[ClaudeExpert | CodexExpert | MuseExpert], name: str
+) -> None:
+    runner = _Clean()
+    rung = expert_class(_MODEL, runner, effort=None, timeout_s=_TIMEOUT_S)
+
+    asyncio.run(rung.end_session(_SESSION))
+
+    assert runner.calls == []
+    assert rung.provider == name

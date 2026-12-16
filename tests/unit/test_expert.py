@@ -376,6 +376,7 @@ class Rung:
         self.name = provider
         self.down = down
         self.calls: list[tuple[str | None, str | None]] = []
+        self.ended: list[str] = []
 
     async def turn(
         self, request: ExpertRequest, *, session_id: str | None, handoff: str | None
@@ -392,6 +393,9 @@ class Rung:
 
     async def probe(self) -> None:
         pass
+
+    async def end_session(self, session_id: str) -> None:
+        self.ended.append(session_id)
 
 
 def test_ladder_resumes_hands_off_and_skips_cooldown(tmp_path: Path) -> None:
@@ -439,6 +443,86 @@ def test_ladder_resumes_hands_off_and_skips_cooldown(tmp_path: Path) -> None:
     assert len(first.calls) == 3
     assert len(second.calls) == 2
     assert switched.session.rung == 2
+
+
+def test_the_ladder_ends_the_replaced_session_on_provider_fallback(tmp_path: Path) -> None:
+    first, second = Rung("claude"), Rung("codex")
+    ladder = LadderExpert(
+        [first, second],
+        Clock(),
+        cooldown=timedelta(minutes=5),
+        max_parallel=1,
+        handoff_turns=2,
+        timeout_s=20,
+    )
+
+    async def run() -> ExpertResult:
+        initial = await ladder.turn(ExpertRequest(tmp_path, {"api": tmp_path}, "first"))
+        again = await ladder.turn(
+            ExpertRequest(tmp_path, {"api": tmp_path}, "next", session=initial.session)
+        )
+        assert first.ended == []
+        first.down = True
+        return await ladder.turn(
+            ExpertRequest(tmp_path, {"api": tmp_path}, "next", session=again.session)
+        )
+
+    switched = asyncio.run(run())
+    assert first.ended == ["session"]
+    assert second.ended == []
+    assert switched.session.provider == "codex"
+
+
+def test_the_ladder_never_ends_the_resumed_session_on_same_provider(tmp_path: Path) -> None:
+    first, second = Rung("claude"), Rung("claude")
+    ladder = LadderExpert(
+        [first, second],
+        Clock(),
+        cooldown=timedelta(minutes=5),
+        max_parallel=1,
+        handoff_turns=2,
+        timeout_s=20,
+    )
+
+    async def run() -> None:
+        initial = await ladder.turn(ExpertRequest(tmp_path, {"api": tmp_path}, "first"))
+        first.down = True
+        await ladder.turn(
+            ExpertRequest(tmp_path, {"api": tmp_path}, "next", session=initial.session)
+        )
+
+    asyncio.run(run())
+    assert first.ended == []
+    assert second.ended == []
+
+
+def test_a_failing_session_end_never_blocks_the_fallback_turn(tmp_path: Path) -> None:
+    class Failing(Rung):
+        async def end_session(self, session_id: str) -> None:
+            self.ended.append(session_id)
+            msg = "clean failed"
+            raise RuntimeError(msg)
+
+    first, second = Failing("claude"), Rung("codex")
+    ladder = LadderExpert(
+        [first, second],
+        Clock(),
+        cooldown=timedelta(minutes=5),
+        max_parallel=1,
+        handoff_turns=2,
+        timeout_s=20,
+    )
+
+    async def run() -> ExpertResult:
+        initial = await ladder.turn(ExpertRequest(tmp_path, {"api": tmp_path}, "first"))
+        first.down = True
+        return await ladder.turn(
+            ExpertRequest(tmp_path, {"api": tmp_path}, "next", session=initial.session)
+        )
+
+    switched = asyncio.run(run())
+    assert first.ended == ["session"]
+    assert switched.session.provider == "codex"
 
 
 def test_ladder_reports_exhaustion(tmp_path: Path) -> None:

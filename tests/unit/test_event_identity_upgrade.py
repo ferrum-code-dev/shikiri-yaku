@@ -273,6 +273,7 @@ def _service(
             retention=timedelta(days=14),
             admin_idle=timedelta(minutes=15),
             final=final,
+            rungs=[],
         ),
         proposals=proposals,
         downloads=FakeDownloads(),

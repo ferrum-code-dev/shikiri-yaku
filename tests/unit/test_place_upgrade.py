@@ -328,6 +328,7 @@ class _Operator:
             retention=timedelta(days=14),
             admin_idle=timedelta(minutes=15),
             final=final,
+            rungs=[],
         )
         proposals = expert_proposals(
             journal,

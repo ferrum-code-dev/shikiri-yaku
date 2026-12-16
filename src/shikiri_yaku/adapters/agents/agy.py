@@ -292,6 +292,18 @@ class AgyExpert(CliExpert):
         return argv
 
     @override
+    async def end_session(self, session_id: str) -> None:
+        if not session_id:
+            return
+        parsed = _ConversationId.model_validate({"conversation_id": session_id})
+        cleaned_id = parsed.conversation_id
+        if not cleaned_id:
+            return
+        argv = ["agy", "conversations", "clean", "--yes", cleaned_id]
+        with contextlib.suppress(CommandError):
+            await self._runner.run(argv, timeout_s=self._cleanup_timeout_s)
+
+    @override
     def _answer(
         self, result: CommandResult, answer_file: Path, model: type[ExpertAnswer]
     ) -> tuple[ExpertAnswer, str, CallRecord | None]:
