@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from shikiri_yaku.app.expert_sessions import end_session
 from shikiri_yaku.ports import ExpertError
 
 if TYPE_CHECKING:
@@ -16,7 +15,7 @@ if TYPE_CHECKING:
     from datetime import datetime, timedelta
 
     from shikiri_yaku.domain.expert import ExpertAnswer, ExpertRequest, ExpertResult
-    from shikiri_yaku.ports import Clock, ExpertRung, Reporter
+    from shikiri_yaku.ports import Clock, ExpertRung
 
 
 class LadderExpert:
@@ -26,7 +25,6 @@ class LadderExpert:
         self,
         rungs: Sequence[ExpertRung],
         clock: Clock,
-        reporter: Reporter | None = None,
         *,
         cooldown: timedelta,
         max_parallel: int,
@@ -35,7 +33,6 @@ class LadderExpert:
     ) -> None:
         self._rungs = tuple(rungs)
         self._clock = clock
-        self._reporter = reporter
         self._cooldown = cooldown
         self._slots = asyncio.Semaphore(max_parallel)
         self._handoff_turns = handoff_turns
@@ -69,11 +66,7 @@ class LadderExpert:
                     result = await rung.turn(request, session_id=session_id, handoff=handoff)
                 answer = type(result.answer).model_validate(result.answer.model_dump())
                 _validate_scope(answer, request, rung.name)
-                replaced = replace(
-                    result, answer=answer, session=replace(result.session, rung=index)
-                )
-                if previous is not None and not same:
-                    await end_session(self._rungs, previous, reporter=self._reporter)
+                return replace(result, answer=answer, session=replace(result.session, rung=index))
             except (ExpertError, TimeoutError, ValidationError) as error:
                 self._failed[index] = self._clock.now() + self._cooldown
                 reason = (
@@ -82,8 +75,6 @@ class LadderExpert:
                     else str(error)
                 )
                 failures.append((rung.name, reason))
-            else:
-                return replaced
         raise ExpertError(
             "; ".join(f"{name}: {text}" for name, text in failures) or "no Expert rung available",
             rung_failures=tuple(failures),

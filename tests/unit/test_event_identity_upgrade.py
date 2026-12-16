@@ -47,6 +47,7 @@ from shikiri_yaku.journal.replies import JournalReplies
 from shikiri_yaku.ports import Ack, AckStatus, Button, Message
 from tests.support.attachments import FakeDownloads, FakeRenderer
 from tests.support.expert_proposals import expert_proposals
+from tests.support.notices import FailingReporter
 from tests.support.places import FixedPlaces
 from tests.support.rooms import GROUP, FakeRooms
 from tests.unit import test_ask, test_replies
@@ -261,6 +262,8 @@ def _service(
         directory=directory,
         max_text=MESSAGE_TEXT_LIMIT,
         max_file_bytes=DOWNLOAD_LIMIT_BYTES,
+        rungs=[],
+        reporter=FailingReporter(),
         runs=runs,
         ending=ExpertEnding(
             conversations,
@@ -274,6 +277,7 @@ def _service(
             admin_idle=timedelta(minutes=15),
             final=final,
             rungs=[],
+            reporter=FailingReporter(),
         ),
         proposals=proposals,
         downloads=FakeDownloads(),

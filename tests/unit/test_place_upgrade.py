@@ -63,6 +63,7 @@ from shikiri_yaku.journal.topics import TopicStore
 from shikiri_yaku.ports import Ack, AckStatus, Button, Message
 from tests.support.attachments import FakeDownloads, FakeRenderer
 from tests.support.expert_proposals import expert_proposals
+from tests.support.notices import FailingReporter
 from tests.unit import test_ask, test_replies
 
 if TYPE_CHECKING:
@@ -329,6 +330,7 @@ class _Operator:
             admin_idle=timedelta(minutes=15),
             final=final,
             rungs=[],
+            reporter=FailingReporter(),
         )
         proposals = expert_proposals(
             journal,
@@ -351,6 +353,8 @@ class _Operator:
             directory=directory,
             max_text=MESSAGE_TEXT_LIMIT,
             max_file_bytes=DOWNLOAD_LIMIT_BYTES,
+            rungs=[],
+            reporter=FailingReporter(),
             runs=runs,
             ending=self.ending,
             proposals=proposals,

@@ -78,7 +78,7 @@ class ExpertEnding:
         admin_idle: timedelta,
         final: FinalEdits,
         rungs: Sequence[ExpertRung],
-        reporter: Reporter | None = None,
+        reporter: Reporter,
     ) -> None:
         self._log = log
         self._runs = runs
