@@ -27,6 +27,7 @@ from shikiri_yaku.app.expert_web import ExpertWebRequests
 from shikiri_yaku.app.inbound_poller import InboundPoller
 from shikiri_yaku.app.inbound_service import InboundService
 from shikiri_yaku.app.replies import Replies
+from shikiri_yaku.domain.expert import AdminAnswer, ExpertResult, ExpertSession
 from shikiri_yaku.domain.inbound import Batch, FileRef, Inbound, InboundKind
 from shikiri_yaku.journal.conversations import Conversations
 from shikiri_yaku.journal.database import Database
@@ -45,6 +46,9 @@ from shikiri_yaku.ports import (
     ExpertError,
     PlaceGoneError,
     ShikiruLinkDownError,
+)
+from shikiri_yaku.ports import (
+    Reporter as _Reporter,
 )
 from tests.support.attachments import (
     PNG,
@@ -66,10 +70,11 @@ if TYPE_CHECKING:
     from shikiri_yaku.app.health_source import HealthSource
     from shikiri_yaku.app.open_command import OpenCommand
     from shikiri_yaku.app.status import Status
-    from shikiri_yaku.domain.expert import ExpertRequest, ExpertResult
+    from shikiri_yaku.domain.expert import ExpertRequest
     from shikiri_yaku.ports import (
         EscalationView,
         Expert,
+        ExpertRung,
         ReplyLog,
         ShikiruClient,
         ShikiruTask,
@@ -108,6 +113,14 @@ class Clock:
 class Reporter:
     def report(self, line: str) -> None:
         raise AssertionError(line)
+
+
+class RecordingReporter:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def report(self, line: str) -> None:
+        self.lines.append(line)
 
 
 class Client:
@@ -222,6 +235,8 @@ class Harness:
         sketcher: SketchRenderer | None = None,
         known_secrets: tuple[str, ...] = (),
         max_file_bytes: int = DOWNLOAD_LIMIT_BYTES,
+        rungs: Sequence[ExpertRung] | None = None,
+        session_reporter: RecordingReporter | None = None,
     ) -> None:
         self.database = Database.open(":memory:")
         self.log = Conversations(self.database)
@@ -237,6 +252,8 @@ class Harness:
             self.database, SignalStore(self.database), OpStore(self.database), channel_name=CHANNEL
         )
         self.final = JournalFinalEdits(self.database, replies, max_text=MESSAGE_TEXT_LIMIT)
+        _rungs = [] if rungs is None else list(rungs)
+        _reporter = session_reporter
         self.ending = ExpertEnding(
             self.log,
             self.runs,
@@ -248,7 +265,8 @@ class Harness:
             retention=timedelta(days=14),
             admin_idle=timedelta(minutes=15),
             final=self.final,
-            rungs=[],
+            rungs=_rungs,
+            reporter=cast("_Reporter | None", _reporter),
         )
         self.turns = ExpertTurns(
             self.log,
@@ -289,6 +307,8 @@ class Harness:
             ),
             max_text=MESSAGE_TEXT_LIMIT,
             max_file_bytes=max_file_bytes,
+            rungs=_rungs,
+            reporter=cast("_Reporter | None", _reporter),
         )
         self.ask = Ask(
             self.log,
@@ -330,6 +350,8 @@ def build(tmp_path: Path) -> Generator[Callable[..., Harness]]:
         sketcher: SketchRenderer | None = None,
         known_secrets: tuple[str, ...] = (),
         max_file_bytes: int = DOWNLOAD_LIMIT_BYTES,
+        rungs: Sequence[ExpertRung] | None = None,
+        session_reporter: RecordingReporter | None = None,
     ) -> Harness:
         harness = Harness(
             tmp_path,
@@ -342,6 +364,8 @@ def build(tmp_path: Path) -> Generator[Callable[..., Harness]]:
             sketcher=sketcher,
             known_secrets=known_secrets,
             max_file_bytes=max_file_bytes,
+            rungs=rungs,
+            session_reporter=session_reporter,
         )
         made.append(harness)
         return harness
@@ -1631,3 +1655,127 @@ def test_refused_sketch_photo_gets_notice(build: Callable[..., Harness]) -> None
     assert row is not None
     h.outbox.refuse(row["id"], "photo refused", now=Clock().now())
     assert any("photo was refused" in pending.message.text for pending in h.outbox.pending())
+
+
+class _SessionRung:
+    """A fake rung that records session ends; its provider matches the stored session."""
+
+    def __init__(self, provider: str = "agy", *, fail: bool = False) -> None:
+        self.provider = provider
+        self.name = provider
+        self.fail = fail
+        self.ended: list[str] = []
+
+    async def turn(
+        self, request: ExpertRequest, *, session_id: str | None, handoff: str | None
+    ) -> ExpertResult:
+        del request, session_id, handoff
+        msg = "unused"
+        raise ExpertError(msg)
+
+    async def probe(self) -> None:
+        pass
+
+    async def end_session(self, session_id: str) -> None:
+        self.ended.append(session_id)
+        if self.fail:
+            msg = "clean failed"
+            raise RuntimeError(msg)
+
+
+class _TurnExpert:
+    """Answers the first turn as `kind` and every later turn cleanly, in session agy-session-1."""
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
+        self.calls = 0
+
+    async def turn(self, request: ExpertRequest) -> ExpertResult:
+        del request
+        self.calls += 1
+        command: str | None = None
+        if self.calls == 1 and self.kind == "withheld":
+            command = "echo ghp_" + "a" * 36
+        elif self.calls == 1 and self.kind == "refused":
+            command = "ls \x01"
+        answer = AdminAnswer(
+            reply="answer", title="t", tasks=[], findings="f", command=command, reason="r"
+        )
+        return ExpertResult(answer, ExpertSession(0, "agy", "agy-session-1", "f"), None)
+
+
+def _store_session(h: Harness, conversation_id: int, session_id: str) -> None:
+    h.database.connection.execute(
+        "UPDATE conversations SET session = ? WHERE id = ?",
+        (
+            json.dumps({"rung": 0, "provider": "agy", "session_id": session_id, "findings": "f"}),
+            conversation_id,
+        ),
+    )
+
+
+def _run_admin_turn(h: Harness, stored: str) -> None:
+    h.log.create(
+        1, origin=telegram_place(CHAT), text="hello", scope=[], now=Clock().now(), mode="admin"
+    )
+    h.log.opened(1, str(THREAD))
+    conversation = h.log.get(1)
+    assert conversation is not None
+    _store_session(h, conversation.id, stored)
+    asyncio.run(h.turns.run(conversation.id, 1))
+
+
+@pytest.mark.parametrize(
+    ("kind", "stored", "ended"),
+    [
+        ("withheld", "agy-session-0", ["agy-session-0", "agy-session-1"]),
+        ("withheld", "agy-session-1", ["agy-session-1"]),
+        ("refused", "agy-session-0", ["agy-session-0", "agy-session-1"]),
+        ("refused", "agy-session-1", ["agy-session-1"]),
+        ("ok", "agy-session-0", ["agy-session-0"]),
+        ("ok", "agy-session-1", []),
+    ],
+    ids=[
+        "withheld-replaces",
+        "withheld-same",
+        "refused-replaces",
+        "refused-same",
+        "answered-replaces",
+        "answered-same",
+    ],
+)
+def test_a_session_dropped_or_replaced_by_a_turn_is_ended(
+    build: Callable[..., Harness], kind: str, stored: str, ended: list[str]
+) -> None:
+    rung = _SessionRung()
+    reporter = RecordingReporter()
+    h = build(
+        _TurnExpert(kind),
+        rungs=[rung],
+        session_reporter=reporter,
+        known_secrets=("secret-token-123",),
+    )
+    _run_admin_turn(h, stored)
+    assert sorted(rung.ended) == ended
+    assert reporter.lines == []
+
+
+def test_failing_end_is_reported_and_blocks_nothing(build: Callable[..., Harness]) -> None:
+    rung = _SessionRung(fail=True)
+    reporter = RecordingReporter()
+    h = build(
+        _TurnExpert("withheld"),
+        rungs=[rung],
+        session_reporter=reporter,
+        known_secrets=("secret-token-123",),
+    )
+    _run_admin_turn(h, "agy-session-0")
+    assert sorted(rung.ended) == ["agy-session-0", "agy-session-1"]
+    assert len(reporter.lines) == 2
+    for line in reporter.lines:
+        assert "agy-session-" not in line
+        assert "secret" not in line.lower()
+        assert "expert session end failed" in line
+    turn = h.log.turn(1)
+    assert turn is not None
+    assert turn.state == "done"

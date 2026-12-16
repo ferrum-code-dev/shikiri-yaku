@@ -13,6 +13,7 @@ from unicodedata import name as unicode_name
 from shikiri_yaku.app.command_reply import queue_command_reply
 from shikiri_yaku.app.expert_files import conversation_file_names, save_attachment
 from shikiri_yaku.app.expert_runs import conversation_directory
+from shikiri_yaku.app.expert_sessions import end_session
 from shikiri_yaku.domain.expert import (
     MODE_ADMIN,
     AdminAnswer,
@@ -34,7 +35,7 @@ from shikiri_yaku.ports import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from shikiri_yaku.app.expert import ConversationLog
@@ -47,7 +48,16 @@ if TYPE_CHECKING:
     from shikiri_yaku.domain.expert import ConversationRecord
     from shikiri_yaku.domain.inbound import FileRef, Inbound
     from shikiri_yaku.domain.place import Place
-    from shikiri_yaku.ports import Clock, Downloads, Expert, Outbox, Rooms, ShikiruClient
+    from shikiri_yaku.ports import (
+        Clock,
+        Downloads,
+        Expert,
+        ExpertRung,
+        Outbox,
+        Reporter,
+        Rooms,
+        ShikiruClient,
+    )
 
 CREATION_UNCERTAIN: Final = "Opening the conversation was uncertain. Please ask again."
 SUMMARY_PROMPT: Final = "Summarize this conversation in two or three short sentences."
@@ -143,6 +153,8 @@ class ExpertTurns:
         proposals: ExpertProposals,
         downloads: Downloads,
         sketches: ExpertSketches,
+        rungs: Sequence[ExpertRung] = (),
+        reporter: Reporter | None = None,
         web: ExpertWebRequests | None = None,
         admins: frozenset[str] = frozenset(),
         known_secrets: tuple[str, ...] = (),
@@ -164,6 +176,8 @@ class ExpertTurns:
         self._runs = runs
         self._ending = ending
         self._proposals = proposals
+        self._rungs = tuple(rungs)
+        self._reporter = reporter
         self._web = web
         self._admins = admins
         self._known_secrets = tuple(secret for secret in known_secrets if secret)
@@ -415,6 +429,19 @@ class ExpertTurns:
                 clear_session=withheld or refused,
                 refused=refused_proposal,
             )
+            old = conversation.session
+            dropped = withheld or refused
+            overwritten = (
+                old is not None
+                and old.session_id != result.session.session_id
+                and old.provider == result.session.provider
+            )
+            if dropped:
+                await end_session(self._rungs, result.session, reporter=self._reporter)
+                if overwritten:
+                    await end_session(self._rungs, old, reporter=self._reporter)
+            elif overwritten:
+                await end_session(self._rungs, old, reporter=self._reporter)
         return True
 
     async def _deliver(self, conversation_id: int, event_id: int) -> None:
