@@ -1,4 +1,4 @@
-"""Shared session ending for the Expert ladder, endings and withheld turns."""
+"""Shared session ending for conversation endings and Expert turns."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ async def end_session(
     rungs: Sequence[ExpertRung],
     session: ExpertSession | None,
     *,
-    reporter: Reporter | None,
+    reporter: Reporter,
 ) -> None:
     """End the agent session, never blocking the caller; an unexpected failure is reported."""
     if session is None:
@@ -33,5 +33,4 @@ async def end_session(
     try:
         await rung.end_session(session.session_id)
     except Exception as error:  # noqa: BLE001 -- an adapter bug must not block the ending
-        if reporter is not None:
-            reporter.report(f"expert session end failed for {rung.name}: {type(error).__name__}")
+        reporter.report(f"expert session end failed for {rung.name}: {type(error).__name__}")

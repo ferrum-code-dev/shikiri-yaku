@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from shikiri_yaku.app.expert_runs import ConversationRuns
     from shikiri_yaku.app.expert_sketches import ExpertSketches
     from shikiri_yaku.app.expert_web import ExpertWebRequests
-    from shikiri_yaku.domain.expert import ConversationRecord
+    from shikiri_yaku.domain.expert import ConversationRecord, ExpertSession
     from shikiri_yaku.domain.inbound import FileRef, Inbound
     from shikiri_yaku.domain.place import Place
     from shikiri_yaku.ports import (
@@ -153,8 +153,8 @@ class ExpertTurns:
         proposals: ExpertProposals,
         downloads: Downloads,
         sketches: ExpertSketches,
-        rungs: Sequence[ExpertRung] = (),
-        reporter: Reporter | None = None,
+        rungs: Sequence[ExpertRung],
+        reporter: Reporter,
         web: ExpertWebRequests | None = None,
         admins: frozenset[str] = frozenset(),
         known_secrets: tuple[str, ...] = (),
@@ -178,6 +178,7 @@ class ExpertTurns:
         self._proposals = proposals
         self._rungs = tuple(rungs)
         self._reporter = reporter
+        self._dropped: list[ExpertSession] = []
         self._web = web
         self._admins = admins
         self._known_secrets = tuple(secret for secret in known_secrets if secret)
@@ -300,6 +301,12 @@ class ExpertTurns:
             await self._run_locked(conversation_id, event_id)
 
     async def _run_locked(self, conversation_id: int, event_id: int) -> None:
+        await self._run_turns(conversation_id, event_id)
+        # keep: after the answers are queued, so a slow clean never holds one back
+        while self._dropped:
+            await end_session(self._rungs, self._dropped.pop(), reporter=self._reporter)
+
+    async def _run_turns(self, conversation_id: int, event_id: int) -> None:
         while (turn := self._log.oldest_pending(conversation_id)) is not None:
             if turn.event_id < 0 or turn.event_id >= event_id:
                 break
@@ -429,19 +436,11 @@ class ExpertTurns:
                 clear_session=withheld or refused,
                 refused=refused_proposal,
             )
-            old = conversation.session
-            dropped = withheld or refused
-            overwritten = (
-                old is not None
-                and old.session_id != result.session.session_id
-                and old.provider == result.session.provider
-            )
-            if dropped:
-                await end_session(self._rungs, result.session, reporter=self._reporter)
-                if overwritten:
-                    await end_session(self._rungs, old, reporter=self._reporter)
-            elif overwritten:
-                await end_session(self._rungs, old, reporter=self._reporter)
+            old, new = conversation.session, result.session
+            if withheld or refused:
+                self._dropped.append(new)
+            if old and (old.provider, old.session_id) != (new.provider, new.session_id):
+                self._dropped.append(old)
         return True
 
     async def _deliver(self, conversation_id: int, event_id: int) -> None:

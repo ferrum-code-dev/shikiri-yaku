@@ -47,9 +47,6 @@ from shikiri_yaku.ports import (
     PlaceGoneError,
     ShikiruLinkDownError,
 )
-from shikiri_yaku.ports import (
-    Reporter as _Reporter,
-)
 from tests.support.attachments import (
     PNG,
     FakeDownloads,
@@ -60,6 +57,7 @@ from tests.support.copies import Platform
 from tests.support.copies import deliver as deliver_copies
 from tests.support.event_numbers import number_next_event
 from tests.support.expert_proposals import expert_proposals
+from tests.support.notices import FailingReporter
 from tests.support.places import FixedPlaces
 from tests.support.rooms import FakeRooms, FakeSharedChat
 
@@ -253,7 +251,7 @@ class Harness:
         )
         self.final = JournalFinalEdits(self.database, replies, max_text=MESSAGE_TEXT_LIMIT)
         _rungs = [] if rungs is None else list(rungs)
-        _reporter = session_reporter
+        _reporter = session_reporter or FailingReporter()
         self.ending = ExpertEnding(
             self.log,
             self.runs,
@@ -266,7 +264,7 @@ class Harness:
             admin_idle=timedelta(minutes=15),
             final=self.final,
             rungs=_rungs,
-            reporter=cast("_Reporter | None", _reporter),
+            reporter=_reporter,
         )
         self.turns = ExpertTurns(
             self.log,
@@ -308,7 +306,7 @@ class Harness:
             max_text=MESSAGE_TEXT_LIMIT,
             max_file_bytes=max_file_bytes,
             rungs=_rungs,
-            reporter=cast("_Reporter | None", _reporter),
+            reporter=_reporter,
         )
         self.ask = Ask(
             self.log,
@@ -1779,3 +1777,28 @@ def test_failing_end_is_reported_and_blocks_nothing(build: Callable[..., Harness
     turn = h.log.turn(1)
     assert turn is not None
     assert turn.state == "done"
+
+
+def test_the_session_of_a_replaced_provider_is_ended_after_the_answer_is_queued(
+    build: Callable[..., Harness],
+) -> None:
+    queued_at_end: list[int] = []
+
+    class Replaced(_SessionRung):
+        async def end_session(self, session_id: str) -> None:
+            await super().end_session(session_id)
+            queued_at_end.append(sum("answer" in p.message.text for p in h.outbox.pending()))
+
+    agy, codex = _SessionRung(), Replaced("codex")
+    h = build(_TurnExpert("ok"), rungs=[agy, codex])
+    h.log.create(
+        1, origin=telegram_place(CHAT), text="hello", scope=[], now=Clock().now(), mode="admin"
+    )
+    h.log.opened(1, str(THREAD))
+    h.database.connection.execute(
+        "UPDATE conversations SET session = ? WHERE id = 1",
+        (json.dumps({"rung": 1, "provider": "codex", "session_id": "old", "findings": "f"}),),
+    )
+    asyncio.run(h.turns.run(1, 1))
+    assert (agy.ended, codex.ended) == ([], ["old"])
+    assert queued_at_end == [1]

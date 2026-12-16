@@ -50,6 +50,7 @@ from shikiri_yaku.ports import (
 )
 from tests.support.attachments import FakeDownloads, FakeRenderer
 from tests.support.expert_proposals import expert_proposals
+from tests.support.notices import FailingReporter
 from tests.support.places import FixedPlaces
 from tests.support.rooms import FakeRooms, FakeSharedChat
 
@@ -195,6 +196,7 @@ class Harness:
                 self.database, cast("JournalReplies", None), max_text=MESSAGE_TEXT_LIMIT
             ),
             rungs=[],
+            reporter=FailingReporter(),
         )
         clients = clients or {name: cast("ShikiruClient", Client()) for name in ("api", "web")}
         self.turns = ExpertTurns(
@@ -229,6 +231,8 @@ class Harness:
             known_secrets=known_secrets,
             max_text=MESSAGE_TEXT_LIMIT,
             max_file_bytes=DOWNLOAD_LIMIT_BYTES,
+            rungs=[],
+            reporter=FailingReporter(),
         )
         self.ask = Ask(
             self.log,
@@ -1157,6 +1161,7 @@ def test_an_idle_admin_conversation_ends_but_an_expert_one_does_not(tmp_path: Pa
             h.database, cast("JournalReplies", None), max_text=MESSAGE_TEXT_LIMIT
         ),
         rungs=[],
+        reporter=FailingReporter(),
     )
     asyncio.run(ending.sweep())
     admin, expert = h.log.get(1), h.log.get(2)

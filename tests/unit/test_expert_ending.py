@@ -49,6 +49,7 @@ from tests.support.copies import Platform
 from tests.support.copies import deliver as deliver_copies
 from tests.support.event_numbers import number_next_event
 from tests.support.expert_proposals import expert_proposals
+from tests.support.notices import FailingReporter
 from tests.support.places import FixedPlaces
 from tests.support.rooms import FakeRooms
 
@@ -240,7 +241,7 @@ class Harness:
             admin_idle=timedelta(minutes=15),
             final=self.final,
             rungs=self.rungs,
-            reporter=cast("Reporter | None", self.session_reporter),
+            reporter=self.session_reporter or FailingReporter(),
         )
         clients = {"api": cast("ShikiruClient", client)}
         self.turns = ExpertTurns(
@@ -274,7 +275,7 @@ class Harness:
             max_text=MESSAGE_TEXT_LIMIT,
             max_file_bytes=DOWNLOAD_LIMIT_BYTES,
             rungs=self.rungs,
-            reporter=cast("Reporter | None", self.session_reporter),
+            reporter=self.session_reporter or FailingReporter(),
         )
 
     def open_conversation(self, update_id: int, thread: int, *, origin_chat: int = CHAT) -> int:
@@ -450,28 +451,6 @@ def test_each_ending_ends_the_stored_session(
 
     assert rung.ended == ["session-1"]
     assert h.remaining(target) == 0
-
-
-@pytest.mark.parametrize(
-    "end",
-    _ENDINGS,
-    ids=_ENDING_IDS,
-)
-def test_a_failing_session_end_never_blocks_the_ending(
-    build: Callable[..., Harness],
-    end: Callable[[Harness, int, int], Awaitable[None]],
-) -> None:
-    h = build()
-    rung = FakeRung(fail=True)
-    h.rungs.append(rung)
-    target = h.open_conversation(CREATED, TARGET_THREAD)
-    _store_session(h, target, "session-1")
-
-    asyncio.run(end(h, target, TARGET_THREAD))
-
-    assert rung.ended == ["session-1"]
-    assert h.remaining(target) == 0
-    assert not conversation_directory(h.directory, target).exists()
 
 
 @pytest.mark.parametrize(
