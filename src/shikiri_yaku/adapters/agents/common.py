@@ -20,6 +20,7 @@ from shikiri_yaku.domain.classification import Assessment, CallRecord, Verdict
 from shikiri_yaku.domain.expert import AdminAnswer, ExpertAnswer, ExpertResult, ExpertSession
 from shikiri_yaku.ports import CommandError, CommandResult, ExpertError, ReasonerError
 from shikiri_yaku.settings import (
+    EXPERT_CLEANUP_TIMEOUT_S,
     EXPERT_SKETCH_MAX_DIMENSION,
     EXPERT_SVG_MAX_BYTES,
     EXPERT_WEB_MAX_BYTES,
@@ -283,6 +284,7 @@ class CliExpert(ABC):
         web_timeout_s: int = EXPERT_WEB_TIMEOUT_S,
         web_max_bytes: int = EXPERT_WEB_MAX_BYTES,
         web_max_redirects: int = EXPERT_WEB_MAX_REDIRECTS,
+        cleanup_timeout_s: float = EXPERT_CLEANUP_TIMEOUT_S,
     ) -> None:
         self.name = f"{self.provider}:{model}" + (f":{effort}" if effort else "")
         self._model = model
@@ -293,6 +295,7 @@ class CliExpert(ABC):
         self._web_timeout_s = web_timeout_s
         self._web_max_bytes = web_max_bytes
         self._web_max_redirects = web_max_redirects
+        self._cleanup_timeout_s = cleanup_timeout_s
 
     async def probe(self) -> None:
         try:
@@ -303,6 +306,9 @@ class CliExpert(ABC):
         if result.returncode:
             msg = f"{self.name}: version exited with {result.returncode}"
             raise ExpertError(msg)
+
+    async def end_session(self, session_id: str) -> None:
+        del session_id
 
     async def turn(
         self, request: ExpertRequest, *, session_id: str | None, handoff: str | None

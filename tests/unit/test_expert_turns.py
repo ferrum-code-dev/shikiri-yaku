@@ -248,6 +248,7 @@ class Harness:
             retention=timedelta(days=14),
             admin_idle=timedelta(minutes=15),
             final=self.final,
+            rungs=[],
         )
         self.turns = ExpertTurns(
             self.log,
@@ -462,6 +463,7 @@ class _FailedRung:
         self.name = name
         self.provider = name
         self.reason = reason
+        self.ended: list[str] = []
 
     async def turn(
         self,
@@ -475,6 +477,9 @@ class _FailedRung:
 
     async def probe(self) -> None:
         pass
+
+    async def end_session(self, session_id: str) -> None:
+        self.ended.append(session_id)
 
 
 class _HangingRung(_FailedRung):

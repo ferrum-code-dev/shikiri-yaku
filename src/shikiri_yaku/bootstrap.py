@@ -481,6 +481,7 @@ def compose(  # noqa: C901, PLR0915 -- composition wires each job
             final=JournalFinalEdits(
                 journal, _journal_replies(journal, channel.name), max_text=channel.max_text
             ),
+            rungs=expert_rungs,
         )
         admin_executor = None
         if settings.admin is not None:
@@ -754,6 +755,7 @@ def build_expert(
                 web_timeout_s=settings.expert.web_timeout_s,
                 web_max_bytes=settings.expert.web_max_bytes,
                 web_max_redirects=settings.expert.web_max_redirects,
+                cleanup_timeout_s=settings.expert.cleanup_timeout_s,
             )
             for rung in settings.expert.ladder
         ]

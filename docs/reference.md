@@ -150,12 +150,17 @@ deletes the Telegram topic and the conversation's rows and directory under `conv
 other conversations are not touched. If Telegram refuses to delete the topic, the conversation
 stays and its ending is tried again on each tick; the PO is told once, in the General topic. An
 ending needs the bot's `can_delete_messages` right in the group, checked at start-up when `[expert]`
-is set.
+is set. Ending a conversation, and replacing its session when the ladder moves to another
+provider, also ends the agent session on a best-effort basis; only the `agy` adapter removes a
+conversation, with `agy conversations clean --yes <id>`, and a failed or timed-out clean never
+blocks the ending or erasure and never changes what the PO sees. The other adapters keep nothing
+to remove and do nothing.
 
 The defaults are `timeout_s = 120` per rung (including generation of any SVG sketch),
 `cooldown_min = 5`, `max_parallel = 2`,
 `handoff_turns = 5`, `retention_days = 14`, `web_timeout_s = 20`,
-`web_max_bytes = 1000000`, and `web_max_redirects = 10`. Existing `sketch_timeout_s` settings
+`web_max_bytes = 1000000`, `web_max_redirects = 10`, and `cleanup_timeout_s = 10`.
+Existing `sketch_timeout_s` settings
 are accepted but ignored. SVG sketches are limited to 100,000 bytes and 2,048 pixels per
 dimension; invalid drawings, external references and secrets are refused. Web requests use HTTPS only, and each
 redirect target requires its own exact-host grant. Each requested host is offered once per turn;
@@ -203,7 +208,9 @@ the scope is an instruction rather than a boundary. The residual risks are those
 search has no permission rule, subagents were observed to start despite one, a failing hook also
 leaves commands unguarded, Expert conversations stay under `~/.gemini/antigravity-cli/`, and
 user settings and MCP servers are read. Reasoner rung conversations are removed after each call;
-Expert conversations are not removed automatically.
+Expert conversations are removed when the Operator's conversation ends or its session is replaced,
+with the same clean command on a best-effort basis, and otherwise stay under
+`~/.gemini/antigravity-cli/`.
 Muse cannot write components outside the system temporary directory; its file protection is the
 workspace boundary and the absent shell. Components under the system temporary directory are
 refused. Muse can read any file the user can read. Its per-workspace memory for each conversation
@@ -681,6 +688,6 @@ Keep the instance directory private. Back it up with the same care as other oper
 - The Reasoner is optional. It uses configured local agent CLIs. Without one, escalations that need a model assessment go to the Product Owner.
 - If every configured Reasoner rung fails, the escalation still goes to the Product Owner, with a note and a Reasoner health signal.
 - A Claude rung gets no file-reading tool, only the web and package lookups its adapter lists. A Codex rung's read-only sandbox stops writes but not reads. Its model can read any file your user account can read.
-- An agy rung allows only its answer step through its hook. A hook that times out, crashes or prints invalid output lets the call run with no permission rule for web search, and subagents were observed to start despite one, so injected text could send readable local files out. The `permissions.deny` rules cover `command(*)`, `write_file(*)`, `read_url(*)` and `execute_url(*)` on Expert rungs (plus `read_file(*)` on Reasoner rungs) as defence in depth. A failing hook also leaves shell commands unguarded on an Expert rung, which may run `ls`, `grep` and `find`. agy keeps each conversation under `~/.gemini/antigravity-cli/`, where nothing removes it automatically, and reads user settings and MCP servers.
+- An agy rung allows only its answer step through its hook. A hook that times out, crashes or prints invalid output lets the call run with no permission rule for web search, and subagents were observed to start despite one, so injected text could send readable local files out. The `permissions.deny` rules cover `command(*)`, `write_file(*)`, `read_url(*)` and `execute_url(*)` on Expert rungs (plus `read_file(*)` on Reasoner rungs) as defence in depth. A failing hook also leaves shell commands unguarded on an Expert rung, which may run `ls`, `grep` and `find`. agy keeps each conversation under `~/.gemini/antigravity-cli/`; Reasoner conversations are removed after each call and Expert conversations are removed when the Operator's conversation ends or its session is replaced, on a best-effort basis (a crash, a failed clean, or a session that never reached the journal can still be left behind), and reads user settings and MCP servers.
 - A Muse rung's read-only profile denies writes but not reads. It has no shell, web tool or reminder, and its model can read any file your user account can read.
 - Automatic quota waits are limited to 24 hours by default (`quota_wait_max_h`). Retries are limited to one per day (`retry_budget_per_day`). Engine restarts are limited to one per component per hour (`restart_budget_per_hour`). You can change these values in the configuration.

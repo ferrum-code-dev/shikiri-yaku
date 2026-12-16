@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final, cast
 
@@ -149,6 +151,32 @@ class AnsweringExpert:
         )
 
 
+class FakeRung:
+    """A fake rung that records ended sessions, optionally failing."""
+
+    def __init__(self, provider: str = "test", *, fail: bool = False) -> None:
+        self.provider = provider
+        self.name = provider
+        self.fail = fail
+        self.ended: list[str] = []
+
+    async def turn(
+        self, request: ExpertRequest, *, session_id: str | None, handoff: str | None
+    ) -> ExpertResult:
+        del request, session_id, handoff
+        msg = "unused"
+        raise RuntimeError(msg)
+
+    async def probe(self) -> None:
+        pass
+
+    async def end_session(self, session_id: str) -> None:
+        self.ended.append(session_id)
+        if self.fail:
+            msg = "clean failed"
+            raise RuntimeError(msg)
+
+
 class RefusingChannel:
     """Refuses every send with the error it was built with."""
 
@@ -180,6 +208,7 @@ class Harness:
         self.topics = Topics()
         self.directory = path
         self.runs = ConversationRuns()
+        self.rungs: list[FakeRung] = []
         replies = JournalReplies(
             self.database, SignalStore(self.database), OpStore(self.database), channel_name=CHANNEL
         )
@@ -195,6 +224,7 @@ class Harness:
             retention=RETENTION,
             admin_idle=timedelta(minutes=15),
             final=self.final,
+            rungs=self.rungs,
         )
         clients = {"api": cast("ShikiruClient", client)}
         self.turns = ExpertTurns(
@@ -363,6 +393,69 @@ def test_each_ending_leaves_no_rows_files_or_topic_and_touches_no_other_conversa
     assert h.remaining(bystander) > 0
     assert conversation_directory(h.directory, bystander).exists()
     assert h.topics.deleted == ([] if end is _topic_gone_on_send else [TARGET_THREAD])
+
+
+def _store_session(h: Harness, conversation: int, session_id: str) -> None:
+    session = ExpertSession(rung=0, provider="test", session_id=session_id, findings="facts")
+    h.database.connection.execute(
+        "UPDATE conversations SET session = ? WHERE id = ?",
+        (json.dumps(asdict(session)), conversation),
+    )
+
+
+@pytest.mark.parametrize(
+    "end",
+    _ENDINGS,
+    ids=_ENDING_IDS,
+)
+def test_each_ending_ends_the_stored_session(
+    build: Callable[..., Harness],
+    end: Callable[[Harness, int, int], Awaitable[None]],
+) -> None:
+    h = build()
+    rung = FakeRung()
+    h.rungs.append(rung)
+    target = h.open_conversation(CREATED, TARGET_THREAD)
+    _store_session(h, target, "session-1")
+
+    asyncio.run(end(h, target, TARGET_THREAD))
+
+    assert rung.ended == ["session-1"]
+    assert h.remaining(target) == 0
+
+
+@pytest.mark.parametrize(
+    "end",
+    _ENDINGS,
+    ids=_ENDING_IDS,
+)
+def test_a_failing_session_end_never_blocks_the_ending(
+    build: Callable[..., Harness],
+    end: Callable[[Harness, int, int], Awaitable[None]],
+) -> None:
+    h = build()
+    rung = FakeRung(fail=True)
+    h.rungs.append(rung)
+    target = h.open_conversation(CREATED, TARGET_THREAD)
+    _store_session(h, target, "session-1")
+
+    asyncio.run(end(h, target, TARGET_THREAD))
+
+    assert rung.ended == ["session-1"]
+    assert h.remaining(target) == 0
+    assert not conversation_directory(h.directory, target).exists()
+
+
+def test_an_ending_without_a_session_ends_no_session(build: Callable[..., Harness]) -> None:
+    h = build()
+    rung = FakeRung()
+    h.rungs.append(rung)
+    target = h.open_conversation(CREATED, TARGET_THREAD)
+
+    asyncio.run(h.ending.end(target))
+
+    assert rung.ended == []
+    assert h.remaining(target) == 0
 
 
 def test_expiry_counts_from_the_last_message_by_the_clock(build: Callable[..., Harness]) -> None:

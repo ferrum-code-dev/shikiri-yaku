@@ -326,7 +326,9 @@ More cases, including engine-down signals and clean stops, are in
   open when the hook times out, crashes or prints invalid output, and web search has no
   permission rule, so injected text could then send readable local files out or run commands; it keeps each
   Expert conversation under `~/.gemini/antigravity-cli/` and reads your own user settings and MCP
-  servers. Reasoner rung conversations are removed after each call with `agy conversations clean --yes`.
+  servers. Reasoner rung conversations are removed after each call, and an Expert conversation is removed
+  when the Operator's conversation ends or is replaced, with `agy conversations clean --yes` on a
+  best-effort basis.
   See the [reference](docs/reference.md#reasoner-agy).
 - Codex and Muse Reasoner rungs can read any file your user account can read. A Muse Expert rung
   can also read any such file. It cannot write components outside the system temporary directory;
