@@ -18,6 +18,7 @@ HOME_DIRECTORY_NAME: Final = ".shikiri-yaku"
 LOCK_FILE_NAME: Final = "instance.lock"
 OUTPUT_DIR_NAME: Final = "output"
 HOST_LOCK_FILE_NAME: Final = "host.lock"
+LOG_FILE_NAME: Final = "run.log"
 
 
 class InstanceLockError(Exception):

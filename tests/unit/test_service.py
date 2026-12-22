@@ -33,7 +33,20 @@ def test_the_launchd_plist_runs_the_command_with_the_login_path() -> None:
         "EnvironmentVariables": {"PATH": _LOGIN_PATH},
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
+        "StandardOutPath": "/srv/op/shop/run.log",
+        "StandardErrorPath": "/srv/op/shop/run.log",
     }
+
+
+def test_the_launchd_log_defaults_to_the_home_of_the_user() -> None:
+    program = ["/opt/tools/shikiri-yaku", "--product", "shop", "run"]
+
+    service = service_file("darwin", _HOME, "shop", program, _LOGIN_PATH)
+
+    assert (
+        plistlib.loads(service.content)["StandardErrorPath"]
+        == "/users/op/.shikiri-yaku/shop/run.log"
+    )
 
 
 def test_the_systemd_user_unit_runs_the_command_with_the_login_path() -> None:

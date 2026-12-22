@@ -11,19 +11,21 @@ from __future__ import annotations
 import plistlib
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from shikiri_yaku.instance import HOME_DIRECTORY_NAME, LOG_FILE_NAME
 from shikiri_yaku.ports import CommandError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
     from shikiri_yaku.ports import Clock, CommandResult, CommandRunner
 
 LAUNCHD_PLATFORM: Final = "darwin"
 SYSTEMD_PLATFORM: Final = "linux"
 SERVICE_PREFIX: Final = "shikiri-yaku-"
+HOME_ARGUMENT: Final = "--home"
 NOT_INSTALLED: Final = "not installed"
 STOPPED: Final = "stopped"
 # keep: launchctl print gives a loaded job's state on its own line; only that line says it runs
@@ -73,7 +75,9 @@ def service_file(
     name = service_name(product)
     path = unit_path(platform, user_home, product)
     if platform == LAUNCHD_PLATFORM:
-        return ServiceFile(path, _launchd_plist(name, program, login_path))
+        return ServiceFile(
+            path, _launchd_plist(name, program, login_path, _log_path(program, user_home, product))
+        )
     return ServiceFile(path, _systemd_unit(product, program, login_path).encode())
 
 
@@ -340,7 +344,7 @@ def _only_says(stderr: str, phrases: Sequence[str]) -> bool:
     return bool(lines) and all(any(phrase in line for phrase in phrases) for line in lines)
 
 
-def _launchd_plist(name: str, program: Sequence[str], login_path: str) -> bytes:
+def _launchd_plist(name: str, program: Sequence[str], login_path: str, log_path: str) -> bytes:
     return plistlib.dumps(
         {
             "Label": name,
@@ -348,8 +352,19 @@ def _launchd_plist(name: str, program: Sequence[str], login_path: str) -> bytes:
             "EnvironmentVariables": {"PATH": login_path},
             "RunAtLoad": True,
             "KeepAlive": {"SuccessfulExit": False},
+            "StandardOutPath": log_path,
+            "StandardErrorPath": log_path,
         }
     )
+
+
+def _log_path(program: Sequence[str], user_home: Path, product: str) -> str:
+    """Return the service log of the instance the program runs: an explicit argument wins."""
+    if HOME_ARGUMENT in program:
+        home = Path(program[program.index(HOME_ARGUMENT) + 1])
+    else:
+        home = user_home / HOME_DIRECTORY_NAME
+    return str(home / product / LOG_FILE_NAME)
 
 
 def _systemd_unit(product: str, program: Sequence[str], login_path: str) -> str:

@@ -9,7 +9,7 @@ import re
 import shutil
 import signal
 import sys
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, suppress
 from dataclasses import dataclass
 from functools import partial
 from importlib.metadata import version
@@ -34,6 +34,7 @@ from shikiri_yaku.cli_render import (
 )
 from shikiri_yaku.domain.releases import release_numbers
 from shikiri_yaku.instance import (
+    LOG_FILE_NAME,
     InstanceLockedError,
     InstanceLockError,
     home_dir,
@@ -436,12 +437,19 @@ def main(
     return 0
 
 
+def _reset_run_log(directory: Path) -> None:
+    """Empty the service log, so a restart loop leaves only the latest run."""
+    with suppress(OSError):
+        (directory / LOG_FILE_NAME).write_text("", encoding="utf-8")
+
+
 async def _wait_for(event: asyncio.Event) -> None:
     await event.wait()
 
 
 def _run(directory: Path, compose: Compose) -> int:
     try:
+        _reset_run_log(directory)
         settings = load_settings(directory)
         with instance_lock(directory):
             composition = compose(settings, directory)

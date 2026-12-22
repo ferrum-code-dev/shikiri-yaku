@@ -22,13 +22,14 @@ from typer.main import get_command
 
 from shikiri_yaku import cli
 from shikiri_yaku.adapters.shikiru_mcp import DECLARED_TOOLS, stdio_connector
-from shikiri_yaku.adapters.telegram import OTHER_MEMBERS_NOTE
+from shikiri_yaku.adapters.telegram import OTHER_MEMBERS_NOTE, TOPIC_CREATING, UNASSIGNED_THREAD
 from shikiri_yaku.adapters.telegram_http import HttpBotApi
 from shikiri_yaku.bootstrap import adopt_topic, compose, forget_topic, main, stats_measures
 from shikiri_yaku.instance import instance_lock
 from shikiri_yaku.journal import JOURNAL_FILE_NAME, Database
 from shikiri_yaku.journal.database import LATEST_VERSION
-from shikiri_yaku.ports import CommandError, CommandResult, CommandRunner
+from shikiri_yaku.journal.topics import TopicStore
+from shikiri_yaku.ports import ChannelStartupError, CommandError, CommandResult, CommandRunner
 from shikiri_yaku.service import service_file, unit_path
 from shikiri_yaku.settings import SHIKIRU_EXECUTABLE, CliSettings
 from tests.support.clock import NapClock
@@ -789,6 +790,23 @@ def test_doctor_names_a_missing_token_file_and_the_telegram_check_that_needs_it(
     assert seen == []
 
 
+def test_doctor_names_an_uncertain_topic_creation_and_exits_non_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = _instance(tmp_path)
+    database = Database.open(directory / JOURNAL_FILE_NAME)
+    try:
+        TopicStore(database).save("api", UNASSIGNED_THREAD, TOPIC_CREATING)
+    finally:
+        database.close()
+
+    assert _run_doctor(tmp_path) == 1
+    output = capsys.readouterr().out
+    assert _failed(output) == {"topic api"}
+    assert f"--product {_PRODUCT} telegram adopt api" in output
+    assert f"--product {_PRODUCT} telegram forget api" in output
+
+
 def test_doctor_reports_every_component_whose_real_mcp_transport_dies_on_start(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1093,6 +1111,55 @@ def test_run_is_refused_when_the_lock_file_cannot_be_opened(tmp_path: Path) -> N
     _lock_becomes_directory(tmp_path)
 
     assert main(["--product", _PRODUCT, "--home", str(tmp_path), "run"]) == 1
+
+
+_FAILURE: Final = "the answer is 42"
+
+
+def _failing(_settings: Settings, _directory: Path) -> Composition:
+    raise ChannelStartupError(_FAILURE)
+
+
+def _run_with_failing_start(home: Path) -> int:
+    return cli.main(
+        ["--product", _PRODUCT, "--home", str(home), "run"],
+        _failing,
+        stats_measures,
+        adopt_topic,
+        forget_topic,
+        commands=_Clis(),
+        clock=NapClock(),
+        cli_settings=_CLI_SETTINGS,
+    )
+
+
+def test_run_starts_with_an_empty_service_log(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = _instance(tmp_path)
+    (directory / "run.log").write_text("previous run\n", encoding="utf-8")
+
+    assert _run_with_failing_start(tmp_path) == 1
+
+    assert (directory / "run.log").read_text(encoding="utf-8") == ""
+    assert "the answer is 42" in capsys.readouterr().err
+
+
+def test_run_keeps_a_secret_out_of_the_service_log_and_the_failure_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    directory = _instance(tmp_path)
+    token = directory / "secrets" / "telegram.token"
+    token.write_text("123456789:AAEfake-token-value-0000000000000", encoding="utf-8")
+    token.chmod(0o600)
+
+    assert _run_with_failing_start(tmp_path) == 1
+
+    captured = capsys.readouterr()
+    assert "AAEfake-token-value-0000000000000" not in captured.err
+    assert "AAEfake-token-value-0000000000000" not in (directory / "run.log").read_text(
+        encoding="utf-8"
+    )
 
 
 def _started(home: Path, bot: BotFactory) -> int:

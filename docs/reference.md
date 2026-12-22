@@ -319,6 +319,8 @@ Every instance's bot must be an administrator of the group, with the manage-topi
 
 With a forum configured, start-up creates a topic for each component. It closes the topics of components removed from the config. The General topic is used for Operator messages. The Operator never creates or adopts it. Topic changes are recorded in the journal. The Bot API does not let the Operator list existing forum topics.
 
+A creation Telegram definitely refused (403, or 400) is different: the uncertain row is removed, start-up fails with a refusal reason, and the next start tries again. Fix the cause, such as the bot's rights in the forum, and restart the service; no repair command is needed. A timeout, a rate limit or a server error leaves the row, because the topic may still exist.
+
 If start-up reports an uncertain topic creation, check the forum yourself. Then choose one case:
 
 1. **The topic exists.** Adopt its positive numeric thread ID, the number at the end of the topic link:
@@ -336,6 +338,8 @@ If start-up reports an uncertain topic creation, check the forum yourself. Then 
    ```
 
 `forget` removes only the uncertain row. It does not delete a topic that may exist. Telegram allows duplicate topic names, so forgetting a row can leave an orphan topic and create another one. A fresh `--home`, or a deleted journal, also loses the topic mapping. Do not point a new instance at the same group without adopting its existing topics.
+
+`doctor` fails with a `topic <component>` check for every component whose creation is uncertain, naming both repair commands, so an uncertain row is visible before the next start.
 
 ## Chat commands
 
@@ -561,7 +565,7 @@ shikiri-yaku --product shop service stop
 shikiri-yaku --product shop service status
 ```
 
-- The generated plist sets no stdout or stderr log files. Use `service status` to inspect the job state. To see application output while you troubleshoot, stop the service and run `shikiri-yaku --product shop run` in a terminal.
+- The generated plist writes the service's stdout and stderr to `run.log` in the instance directory (`~/.shikiri-yaku/shop/run.log` by default). Every start empties the file, so a restart loop leaves only the latest run's start-up error instead of growing the log without limit. Errors in the log never carry secrets such as the bot token. Use `service status` to inspect the job state. To see application output while you troubleshoot, stop the service and run `shikiri-yaku --product shop run` in a terminal.
 
 ### Linux
 
