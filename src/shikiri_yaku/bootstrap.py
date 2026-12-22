@@ -275,6 +275,8 @@ def build_channel(settings: Settings, journal: Database, clock: Clock, bot: BotF
             allow_other_members=telegram.allow_other_members,
             shared_group=telegram.shared_group,
             delete_right=settings.expert is not None,
+            topics=topics,
+            product=settings.product,
         ),
         owners=frozenset(map(str, telegram.owners)),
         max_text=MESSAGE_TEXT_LIMIT,

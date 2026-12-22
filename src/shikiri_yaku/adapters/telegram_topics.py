@@ -7,58 +7,31 @@ topic, which has no thread id.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from shikiri_yaku.adapters.telegram import chat_and_thread, telegram_place
+from shikiri_yaku.adapters.telegram import (
+    TOPIC_CLOSED,
+    TOPIC_CLOSING,
+    TOPIC_CREATING,
+    TOPIC_OPEN,
+    UNASSIGNED_THREAD,
+    TopicLog,
+    chat_and_thread,
+    telegram_place,
+    uncertain_creation,
+)
 from shikiri_yaku.domain.signal import OPERATOR_SCOPE, Kind
-from shikiri_yaku.ports import ChannelRepairError, ChannelStartupError, CompositionError
+from shikiri_yaku.ports import (
+    ChannelRefusedError,
+    ChannelRepairError,
+    ChannelStartupError,
+    CompositionError,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from shikiri_yaku.domain.place import Place
-
-TOPIC_OPEN: Final = "open"
-TOPIC_CLOSED: Final = "closed"
-TOPIC_CREATING: Final = "creating"
-TOPIC_CLOSING: Final = "closing"
-UNASSIGNED_THREAD: Final = 0
-
-
-class TopicEntry(Protocol):
-    """A topic row as the journal stores it; this adapter decides what each state means."""
-
-    @property
-    def component(self) -> str | None: ...
-
-    @property
-    def thread_id(self) -> int: ...
-
-    @property
-    def state(self) -> str: ...
-
-
-class TopicLog(Protocol):
-    """The journal's mapping of each component to its topic.
-
-    A row without a component is the General row of an older journal; no code makes one now.
-    """
-
-    def get(self, component: str | None) -> TopicEntry | None: ...
-
-    def save(self, component: str | None, thread_id: int, state: str) -> None: ...
-
-    def replace_if(
-        self, component: str | None, expected_state: str, thread_id: int, state: str
-    ) -> bool: ...
-
-    def delete_if(self, component: str | None, expected_state: str) -> bool: ...
-
-    def all(self) -> Sequence[TopicEntry]: ...
-
-    def by_thread(self, thread_id: int) -> TopicEntry | None:
-        """Return the topic that has `thread_id` in any state, or None."""
-        ...
 
 
 class ForumTopics(Protocol):
@@ -125,7 +98,7 @@ class TopicReconciler:
             if topic.component is None:
                 continue
             if topic.state == TOPIC_CREATING:
-                raise ChannelStartupError(_uncertain_creation(self._product, topic.component))
+                raise ChannelStartupError(uncertain_creation(self._product, topic.component))
             if topic.component not in active and topic.state != TOPIC_CLOSED:
                 await self._close(topic.component, topic.thread_id)
         for component in self._components:
@@ -138,7 +111,12 @@ class TopicReconciler:
         if topic is not None and topic.state == TOPIC_CLOSING:
             await self._close(component, topic.thread_id)
         self._log.save(component, UNASSIGNED_THREAD, TOPIC_CREATING)
-        thread_id = await self._forum.create(component)
+        try:
+            thread_id = await self._forum.create(component)
+        except ChannelRefusedError as error:
+            # keep: a definite refusal created nothing, so the row goes and the next start retries
+            self._log.delete_if(component, TOPIC_CREATING)
+            raise ChannelStartupError(_refused_creation(component)) from error
         self._log.save(component, thread_id, TOPIC_OPEN)
 
     async def _close(self, component: str, thread_id: int) -> None:
@@ -181,10 +159,8 @@ class TopicRepair:
         return f"Telegram topic {name!r} is {topic.state!r}, not creating; nothing changed"
 
 
-def _uncertain_creation(product: str, component: str) -> str:
+def _refused_creation(component: str) -> str:
     return (
-        f"Telegram topic creation for {component!r} has an uncertain result; inspect the forum. "
-        f"If the topic exists, run `shikiri-yaku --product {product} telegram adopt {component} "
-        f"<thread-id>`; if it does not, run "
-        f"`shikiri-yaku --product {product} telegram forget {component}`."
+        f"Telegram topic creation for {component!r} was refused; its journal row is removed, "
+        "so the next start-up tries again once the bot's rights in the forum are fixed."
     )

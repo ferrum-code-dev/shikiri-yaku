@@ -30,7 +30,7 @@ from shikiri_yaku.ports import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from shikiri_yaku.ports import Clock, Message
 
@@ -80,6 +80,11 @@ FORBIDDEN: Final = 403
 TOO_MANY_REQUESTS: Final = 429
 # keep: Telegram answered that a check does not hold; any other code may pass on a retry
 DEFINITE_REFUSAL_CODES: Final = frozenset({BAD_REQUEST, FORBIDDEN})
+TOPIC_OPEN: Final = "open"
+TOPIC_CLOSED: Final = "closed"
+TOPIC_CREATING: Final = "creating"
+TOPIC_CLOSING: Final = "closing"
+UNASSIGNED_THREAD: Final = 0
 
 # keep: the Channel's own reasons; platform text is never kept, since it could repeat a secret
 TEXT_TOO_LONG: Final = "text_too_long"
@@ -302,6 +307,52 @@ def chat_and_thread(place: Place) -> tuple[str, int | None]:
     return chat, int(thread) if thread else None
 
 
+class TopicEntry(Protocol):
+    """A topic row as the journal stores it; the adapter decides what each state means."""
+
+    @property
+    def component(self) -> str | None: ...
+
+    @property
+    def thread_id(self) -> int: ...
+
+    @property
+    def state(self) -> str: ...
+
+
+class TopicLog(Protocol):
+    """The journal's mapping of each component to its topic.
+
+    A row without a component is the General row of an older journal; no code makes one now.
+    """
+
+    def get(self, component: str | None) -> TopicEntry | None: ...
+
+    def save(self, component: str | None, thread_id: int, state: str) -> None: ...
+
+    def replace_if(
+        self, component: str | None, expected_state: str, thread_id: int, state: str
+    ) -> bool: ...
+
+    def delete_if(self, component: str | None, expected_state: str) -> bool: ...
+
+    def all(self) -> Sequence[TopicEntry]: ...
+
+    def by_thread(self, thread_id: int) -> TopicEntry | None:
+        """Return the topic that has `thread_id` in any state, or None."""
+        ...
+
+
+def uncertain_creation(product: str, component: str) -> str:
+    """Return the start-up reason of an uncertain topic creation, with the repair commands."""
+    return (
+        f"Telegram topic creation for {component!r} has an uncertain result; inspect the forum. "
+        f"If the topic exists, run `shikiri-yaku --product {product} telegram adopt {component} "
+        f"<thread-id>`; if it does not, run "
+        f"`shikiri-yaku --product {product} telegram forget {component}`."
+    )
+
+
 class TelegramChannel:
     """Sends, edits and deletes messages, each sent to one place.
 
@@ -504,6 +555,8 @@ class TelegramChannelCheck:
         allow_other_members: bool = False,
         shared_group: bool = False,
         delete_right: bool = False,
+        topics: TopicLog | None = None,
+        product: str = "",
     ) -> None:
         self._api = api
         self._token_file = token_file
@@ -512,6 +565,8 @@ class TelegramChannelCheck:
         self._allow_other_members = allow_other_members
         self._shared_group = shared_group
         self._delete_right = delete_right
+        self._topics = topics
+        self._product = product
 
     async def verify(self) -> None:
         await probe_bot(
@@ -527,6 +582,15 @@ class TelegramChannelCheck:
         lines = [CheckLine("token file", detail=_token_problem(self._token_file))]
         if self._allow_other_members:
             lines.append(CheckLine("group", status=OTHER_MEMBERS_NOTE))
+        if self._topics is not None and self._product:
+            lines.extend(
+                CheckLine(
+                    f"topic {topic.component}",
+                    detail=uncertain_creation(self._product, topic.component),
+                )
+                for topic in self._topics.all()
+                if topic.component is not None and topic.state == TOPIC_CREATING
+            )
         return lines
 
 
@@ -568,6 +632,9 @@ class TelegramForumTopics:
         body = await self._api.call(CREATE_FORUM_TOPIC, {"chat_id": self._group_id, "name": name})
         reply = _validated(body, _CREATE_TOPIC_REPLY)
         if isinstance(reply, _Failed):
+            # keep: a 400 or 403 refused the creation for good, so no topic exists
+            if reply.error_code in DEFINITE_REFUSAL_CODES:
+                raise ChannelRefusedError(PLATFORM_REFUSED)
             raise ChannelError(NOT_ACCEPTED)
         return reply.result.message_thread_id
 
