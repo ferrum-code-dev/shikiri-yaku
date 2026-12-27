@@ -69,7 +69,9 @@ def _wrapper(directory: Path, checkout: Path) -> Path:
         "orchestration.resources.max_cpu_pct=100",
         "orchestration.resources.min_free_ram_gb=0",
         f"roles.leader.ladder={FAKE_LADDER}",
-        f"roles.implementer.ladder={FAKE_LADDER}",
+        f"roles.implementer.levels.low={FAKE_LADDER}",
+        f"roles.implementer.levels.normal={FAKE_LADDER}",
+        f"roles.implementer.levels.high={FAKE_LADDER}",
         f"roles.helper.ladder={FAKE_LADDER}",
     ]
     asking = {"kind": "needs_decision", "question": QUESTION}
